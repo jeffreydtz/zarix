@@ -7,9 +7,15 @@ description: >
 exemplars: [supabase]
 tokens:
   color:
-    primary: "#22C55E"              # --primary (34 197 94) — the ONLY brand/CTA color
-    primary-foreground: "#04120B"   # dark green ink on primary fills
-    ring: "#22C55E"                 # --ring, focus outline everywhere
+    primary:
+      light: "#15803D"              # --primary (21 128 61) — AA text/icons on light canvas
+      dark: "#22C55E"               # --primary (34 197 94) — bright emerald on dark canvas
+    primary-foreground:
+      light: "#FFFFFF"              # white ink on the darker light-mode primary fill
+      dark: "#04120B"               # dark green ink on bright dark-mode primary fills
+    ring:
+      light: "#15803D"
+      dark: "#22C55E"
     canvas:
       dark: "#06070A"               # --background (dark)
       light: "#F7F8FB"              # --background (light)
@@ -31,7 +37,9 @@ tokens:
       dark: "#232733"               # --border, hairline 1px
       light: "#D9DFE9"
     semantic:
-      up: "#22C55E"                 # income / gains — same value as primary
+      up:
+        light: "#15803D"            # --success, same as light primary (AA on canvas)
+        dark: "#22C55E"             # --success, same as dark primary
       down: "#F43F5E"               # expenses / losses (chart rose, softer than pure red)
       destructive: { light: "#EF4444", dark: "#FF453A" }  # errors, delete actions
       warning: "#FFB020"            # --warning, budget alerts
@@ -79,10 +87,12 @@ so the app mock renders with real dark tokens.
 
 ## Colors
 
-- **Primary — emerald `#22C55E`** (`--primary`, `bg-primary` / `text-primary`).
-  The only color allowed for CTAs, active states, toggles, links, brand marks,
-  and focus rings. Text on primary fills is `text-primary-foreground`
-  (`#04120B`), never `text-white`.
+- **Primary — emerald** (`--primary`, `bg-primary` / `text-primary`). Light
+  mode uses `#15803D` (green-700, ~5.0:1 on white) so body text and
+  informative icons meet WCAG AA; dark mode keeps `#22C55E` (~8.1:1 on the
+  dark canvas). Do not use `#22C55E` as text or icon color on light surfaces
+  (measured 2.27:1). Text on primary fills is `text-primary-foreground`:
+  white in light, `#04120B` in dark.
 - **Canvas** — `--background`: `#06070A` dark / `#F7F8FB` light. Page shells use
   `bg-background`, never `bg-slate-50` or a hex.
 - **Surface ramp** — `surface` → `surface-elevated`/`card` → `surface-soft` →
@@ -92,16 +102,18 @@ so the app mock renders with real dark tokens.
   `border-white/10` or slate borders in new code.
 - **Ink ramp** — `text-foreground` for primary copy, `text-muted-foreground`
   for secondary. Never `text-slate-400` for real copy on light surfaces.
-- **Semantic money colors** — up/income `#22C55E` (= primary), down/expense
-  `#F43F5E`, warning `#FFB020`, destructive `--destructive`. Progress and
-  threshold UI walks success → warning → destructive.
+- **Semantic money colors** — up/income follows `--success` (= primary per
+  theme), down/expense `#F43F5E`, warning `#FFB020`, destructive
+  `--destructive`. Progress and threshold UI walks success → warning →
+  destructive.
 - **Info blue `#3B82F6`** (`--info`, `bg-info`/`text-info`) is *demoted to
   informational chips and categorical chart series only*. It must never appear
   on a CTA, button, gradient, brand mark, or focus ring.
 - **Invest violet `#8B5CF6`** is reserved for investment/ROI chart series.
 - **Charts** — all series colors come from `lib/chart-theme.ts` (`chartColors`,
   `chartPalette`, `paletteColor(i)`); tooltips use
-  `components/ui/ChartTooltip`. `chartColors.income`/`pnl` equal `--primary`.
+  `components/ui/ChartTooltip`. `chartColors.income`/`pnl` stay `#22C55E`
+  (series fill, not body text) so dark-mode charts keep their contrast.
 
 ## Typography
 
@@ -135,7 +147,8 @@ with responsive vertical rhythm (`py-6→10`, `space-y-6→8`). Page roots use
 ## Components
 
 - **Buttons** — `.btn` + `.btn-primary` (emerald fill, `primary-foreground`
-  ink, `shadow-primary/30`), `.btn-secondary`, `.btn-ghost`, `.btn-danger`.
+  ink — white in light, dark green in dark — `shadow-primary/30`),
+  `.btn-secondary`, `.btn-ghost`, `.btn-danger`.
   One-off buttons compose `bg-primary hover:brightness-95
   text-primary-foreground rounded-control/xl`.
 - **Inputs** — `.input`: card background, hairline border, `focus:ring-ring`.
