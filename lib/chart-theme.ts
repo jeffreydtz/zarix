@@ -7,11 +7,11 @@
 
 // Colores semánticos.
 export const chartColors = {
-  income: '#22C55E', // verde — mismo valor que --primary (34 197 94)
+  income: '#22C55E', // serie chart (no texto); se mantiene brillante para dark
   expense: '#F43F5E', // rosa/rojo (más suave que el rojo puro)
   accent: '#F59E0B', // ámbar — promedios / líneas de referencia
   roi: '#8B5CF6', // violeta
-  pnl: '#22C55E', // mismo verde que income/--primary
+  pnl: '#22C55E', // mismo verde de serie que income
 } as const;
 
 // Paleta categórica armónica (pies, donuts, breakdowns sin color propio).
