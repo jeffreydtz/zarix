@@ -46,7 +46,7 @@ export default function InvestmentSimulationPanel({ investments, canSimulate }: 
     event.preventDefault();
     clearScenario();
     if (!canSimulate) {
-      setError('La simulación requiere Premium vigente.');
+      setError('La simulación es de Premium. Pasate a Premium para usarla.');
       return;
     }
     try {
@@ -84,7 +84,7 @@ export default function InvestmentSimulationPanel({ investments, canSimulate }: 
           {open && canSimulate ? 'Cerrar simulación' : 'Simular escenario'}
         </button>
       </div>
-      {!canSimulate ? <p className="mt-3 text-sm text-muted-foreground">La simulación requiere Premium vigente. Tu historial se conserva.</p> : null}
+      {!canSimulate ? <p className="mt-3 text-sm text-muted-foreground">La simulación es de Premium. Tu historial se conserva.</p> : null}
       {canSimulate && investments.length === 0 ? <p className="mt-3 text-sm text-muted-foreground">Registrá una posición para simular.</p> : null}
       {open && canSimulate ? (
         <form id="investment-simulation-form" className="mt-4 space-y-4" onSubmit={simulate}>

@@ -38,6 +38,7 @@ vi.mock('@/lib/supabase/server', () => ({
   }),
 }));
 vi.mock('@/lib/services/cotizaciones', () => ({ cotizacionesService: { getExchangeRate: mocks.fx } }));
+vi.mock('@/lib/plans/access', () => ({ requirePremium: vi.fn().mockResolvedValue(undefined) }));
 import { POST } from '@/app/api/import/transactions/route';
 
 async function request(content: string, name='rows.json', extras: Record<string,string>={}) {

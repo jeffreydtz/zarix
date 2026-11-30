@@ -7,6 +7,7 @@ const fixture = vi.hoisted(() => ({
   type: 'expense',
   rates: {} as Record<string, { rate: number; timestamp: string }>,
 }));
+vi.mock('@/lib/plans/access', () => ({ requirePremium: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('@/lib/supabase/server', () => ({
   createClient: async () => ({ auth: { getUser: async () => ({ data: { user: { id: 'viewer' } }, error: null }) } }),
   createServiceClientSync: () => ({

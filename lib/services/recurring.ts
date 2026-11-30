@@ -1,3 +1,4 @@
+import { requirePremium } from '@/lib/plans/access';
 import { createServiceClientSync } from '@/lib/supabase/server';
 import type { RecurrenceFrequency, RecurringRule, TransactionType } from '@/types/database';
 
@@ -36,6 +37,7 @@ class RecurringService {
   }
 
   async create(input: CreateRecurringInput): Promise<RecurringRule> {
+    await requirePremium(input.userId);
     const supabase = createServiceClientSync();
 
     const { data, error } = await supabase

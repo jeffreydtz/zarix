@@ -194,7 +194,7 @@ export default function InternalAiChat({ embedded = false, className = '' }: Int
         <div className="rounded-xl border border-warning/30 bg-warning/10 p-3 text-sm text-warning">
           {blockedStatus === 'PAST_DUE'
             ? 'Tu suscripción está vencida. Actualizá tu método de pago para volver a registrar movimientos con IA.'
-            : 'Tu suscripción está cancelada. Reactivala para volver a usar el bot interno.'}{' '}
+            : 'El asistente de IA es de Premium. Pasate a Premium para usarlo.'}{' '}
           <a className="underline font-medium" href="/settings">
             Ir a Configuración
           </a>

@@ -50,10 +50,7 @@ function getSubscriptionBlockedMessage(status: SubscriptionStatus | null | undef
   if (status === 'PAST_DUE') {
     return 'Tu suscripción está vencida por falta de pago. Actualizá tu método de pago para volver a usar el asistente de IA.';
   }
-  if (status === 'CANCELED') {
-    return 'Tu suscripción está cancelada. Reactivala para volver a usar el asistente de IA.';
-  }
-  return 'No encontramos una suscripción activa para esta cuenta.';
+  return 'El bot de Telegram es de Premium. Pasate a Premium en la app para usarlo.';
 }
 
 async function getUserFromTelegramId(telegramChatId: number) {

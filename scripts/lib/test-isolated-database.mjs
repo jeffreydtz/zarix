@@ -119,6 +119,9 @@ export async function asRole(db, role, userId, fn) {
 export async function seedDatabase(db) {
   await db.query('INSERT INTO auth.users(id,email) VALUES ($1,$2),($3,$4)',
     [ids.a, 'test-a@zarix.invalid', ids.b, 'test-b@zarix.invalid']);
+  // Fixtures predate Free-by-default; keep them Premium like production grandfathering.
+  // IN ($1,$2) so PGlite and the two-session psql interpolator both bind UUIDs.
+  await db.query("UPDATE users SET status='ACTIVE' WHERE id IN ($1,$2)", [ids.a, ids.b]);
   await db.query(`INSERT INTO accounts(id,user_id,name,type,currency,balance) VALUES
     ($1,$2,'Cuenta sintética A','bank','ARS',10000),($3,$4,'Cuenta sintética B','bank','ARS',5000),
     ($5,$2,'Cuenta sintética USD','bank','USD',100)`, [ids.accountA, ids.a, ids.accountB, ids.b, ids.usdA]);

@@ -13,6 +13,7 @@ import { transactionRequestHash } from '@/lib/transaction-idempotency';
 import { normalizeCurrency } from '@/lib/transaction-exchange';
 import type { ImportSkippedDetail } from '@/types/import';
 import { ApiError, errorResponse } from '@/lib/api-handler';
+import { requirePremium } from '@/lib/plans/access';
 
 const MAX_SKIPPED_DETAILS = 250;
 /** Límite de tamaño de archivo de import (mitiga DoS y reduce superficie de bugs en parsers). */
@@ -860,6 +861,9 @@ export async function POST(request: NextRequest) {
     }
     if (mode !== 'preview' && mode !== 'import') {
       return NextResponse.json({ error: 'Modo de importación inválido' }, { status: 400 });
+    }
+    if (mode === 'import') {
+      await requirePremium(user.id);
     }
 
     if (file.size > MAX_IMPORT_FILE_BYTES) {
