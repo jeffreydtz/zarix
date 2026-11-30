@@ -8,6 +8,9 @@
 
 \set user_id '11111111-1111-4111-8111-111111111111'
 
+-- Local fixture user is treated as grandfathered Premium (more than 3 accounts).
+UPDATE users SET status = 'ACTIVE' WHERE id = :'user_id';
+
 -- ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 -- CREAR CUENTAS DE EJEMPLO
 -- ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━

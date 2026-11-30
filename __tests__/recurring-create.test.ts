@@ -5,6 +5,7 @@ const mocks = vi.hoisted(() => ({
   getUser: vi.fn(),
   from: vi.fn(),
   getById: vi.fn(),
+  requirePremium: vi.fn(),
 }));
 
 vi.mock('@/lib/supabase/server', () => ({
@@ -16,6 +17,10 @@ vi.mock('@/lib/supabase/server', () => ({
 
 vi.mock('@/lib/services/categories', () => ({
   categoriesService: { getById: (...args: unknown[]) => mocks.getById(...args) },
+}));
+
+vi.mock('@/lib/plans/access', () => ({
+  requirePremium: (...args: unknown[]) => mocks.requirePremium(...args),
 }));
 
 import { POST } from '@/app/api/recurring/route';
@@ -47,6 +52,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   vi.spyOn(console, 'error').mockImplementation(() => {});
   mocks.getUser.mockResolvedValue({ data: { user: { id: USER } }, error: null });
+  mocks.requirePremium.mockResolvedValue(undefined);
   mocks.getById.mockResolvedValue({ id: SYSTEM_CATEGORY, name: 'Suscripciones', is_system: true });
   mocks.from.mockImplementation((table: string) => {
     const query: Record<string, unknown> = {};
@@ -88,5 +94,17 @@ describe('POST /api/recurring', () => {
     const res = await POST(request(validBody));
     expect(res.status).toBe(400);
     expect(await res.json()).toEqual({ error: 'Categoría inválida' });
+  });
+
+  it('rejects Free users before inserting a recurring rule', async () => {
+    const { ApiError } = await import('@/lib/api-handler');
+    const { PLAN_ERROR_MESSAGES } = await import('@/lib/plans/rules');
+    mocks.requirePremium.mockRejectedValue(
+      new ApiError(PLAN_ERROR_MESSAGES.plan_premium_required.message, 403)
+    );
+    const res = await POST(request(validBody));
+    expect(res.status).toBe(403);
+    expect(await res.json()).toEqual({ error: PLAN_ERROR_MESSAGES.plan_premium_required.message });
+    expect(mocks.from).not.toHaveBeenCalled();
   });
 });

@@ -56,10 +56,7 @@ class SubscriptionsService {
     if (status === 'PAST_DUE') {
       return 'Tu suscripción está vencida por falta de pago. Actualizá tu método de pago para volver a usar el orquestador.';
     }
-    if (status === 'CANCELED') {
-      return 'Tu suscripción está cancelada. Reactivala para volver a usar el orquestador.';
-    }
-    return 'No encontramos una suscripción activa para esta cuenta.';
+    return 'Esta función es de Premium. Pasate a Premium para usarla.';
   }
 
   async ensureOrchestratorAccess(userId: string): Promise<SubscriptionStatus> {

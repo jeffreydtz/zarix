@@ -119,7 +119,9 @@ export default function SettingsForm({
   }, []);
 
   const hasPremiumAccess = effectivePlan({ status: subscriptionStatus, current_period_end: currentPeriodEnd, grace_period_end: gracePeriodEnd }) === 'premium';
-  const isPastDue = !hasPremiumAccess;
+  const neverPaid = !preapprovalId && !currentPeriodEnd;
+  const isFreePlan = !hasPremiumAccess && subscriptionStatus !== 'PAST_DUE';
+  const isPastDue = subscriptionStatus === 'PAST_DUE' && !hasPremiumAccess;
   const isGracePeriod = subscriptionStatus === 'GRACE_PERIOD' && hasPremiumAccess;
   const isActivePlan = subscriptionStatus === 'ACTIVE' && hasPremiumAccess;
 
@@ -127,7 +129,7 @@ export default function SettingsForm({
     ACTIVE: 'Activa',
     GRACE_PERIOD: 'Periodo de gracia',
     PAST_DUE: 'Pago pendiente',
-    CANCELED: 'Cancelada',
+    CANCELED: neverPaid ? 'Free' : 'Cancelada',
   };
 
   const startCheckout = async () => {
@@ -415,7 +417,9 @@ export default function SettingsForm({
                 ? 'bg-success/10 text-success'
                 : isGracePeriod
                   ? 'bg-warning/10 text-warning'
-                  : 'bg-destructive/10 text-destructive'
+                  : isFreePlan
+                    ? 'bg-secondary text-muted-foreground'
+                    : 'bg-destructive/10 text-destructive'
             }`}
           >
             {subscriptionStatusLabel[subscriptionStatus] || subscriptionStatus}
@@ -470,7 +474,23 @@ export default function SettingsForm({
         </div>
       )}
 
-      {isPastDue ? (
+      {isFreePlan ? (
+        <div className="card border-2 border-border">
+          <h2 className="text-xl font-semibold mb-2">Estás en el plan Free</h2>
+          <p className="text-sm text-muted-foreground mb-4">
+            Podés usar hasta 3 cuentas activas, movimientos y exportación. El bot de Telegram,
+            las reglas recurrentes, OCR, inversiones nuevas e importación son de Premium.
+          </p>
+          <button
+            type="button"
+            onClick={startCheckout}
+            disabled={billingLoading || billingPlans.length === 0}
+            className="btn btn-primary disabled:opacity-50"
+          >
+            {billingLoading ? 'Abriendo checkout...' : 'Pasarme a Premium'}
+          </button>
+        </div>
+      ) : isPastDue ? (
         <div className="card border-2 border-destructive/30">
           <h2 className="text-xl font-semibold mb-2">Bot de IA bloqueado por suscripción</h2>
           <p className="text-sm text-muted-foreground mb-4">

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@/lib/supabase/server';
 import { isTransactionCurrency } from '@/lib/constants/transaction-currencies';
 import { errorResponse } from '@/lib/api-handler';
+import { requirePremium } from '@/lib/plans/access';
 import { positiveMoneyAmount } from '@/lib/money-amount';
 import { categoriesService } from '@/lib/services/categories';
 import { isCivilYmd } from '@/lib/transaction-date';
@@ -32,6 +33,7 @@ export async function POST(req: NextRequest) {
     const supabase = await createClient();
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    await requirePremium(user.id);
 
     const body = await req.json();
     const amount = positiveMoneyAmount(body.amount);

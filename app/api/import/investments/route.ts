@@ -13,6 +13,7 @@ import {
 import { investmentsService } from '@/lib/services/investments';
 import { accountsService } from '@/lib/services/accounts';
 import { ApiError, errorResponse } from '@/lib/api-handler';
+import { requirePremium } from '@/lib/plans/access';
 
 export const dynamic = 'force-dynamic';
 
@@ -40,6 +41,7 @@ export async function POST(req: NextRequest) {
     if (!user) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
+    await requirePremium(user.id);
 
     const formData = await req.formData();
     const file = formData.get('file');

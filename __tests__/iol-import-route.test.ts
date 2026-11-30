@@ -21,6 +21,7 @@ vi.mock('@/lib/services/investments', () => ({
 vi.mock('@/lib/services/accounts', () => ({
   accountsService: { listInvestmentAccounts: mocks.listInvestmentAccounts },
 }));
+vi.mock('@/lib/plans/access', () => ({ requirePremium: vi.fn().mockResolvedValue(undefined) }));
 
 import { POST } from '@/app/api/import/investments/route';
 

@@ -111,6 +111,8 @@ try {
     await db.query("UPDATE users SET status='PAST_DUE', current_period_end=now()-interval '1 day' WHERE id=$1", [ids.a]);
     const before = await balance();
     assert.deepEqual(await create('manual:request:1'), receipt); assert.equal(await balance(), before);
+    // Restore grandfathered Premium so later investment/budget inserts keep exercising the real RPCs.
+    await db.query("UPDATE users SET status='ACTIVE', current_period_end=now()+interval '1 month' WHERE id=$1", [ids.a]);
   });
   await test('browser roles cannot invoke server-only RPC or inspect receipt/outbox payloads', async () => {
     for (const role of ['anon', 'authenticated']) {

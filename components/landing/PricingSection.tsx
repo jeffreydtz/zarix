@@ -16,18 +16,19 @@ const fadeUpVariants = {
 const freeFeatures = [
   'Dashboard completo',
   'Movimientos ilimitados',
-  '2 cuentas conectadas',
+  'Hasta 3 cuentas activas',
   'Cotizaciones dólar blue / MEP / CCL',
-  'Presupuestos básicos',
+  'Exportación de datos propios',
   'Análisis mensual',
 ];
 
 const premiumFeatures = [
   'Todo lo del plan Free',
+  'Hasta 20 cuentas activas',
   'Bot de Telegram personal',
   'OCR de tickets por foto (IA)',
+  'Reglas recurrentes',
   'Portafolio de inversiones (Merval + USA)',
-  'Cuentas ilimitadas',
   'Analítica avanzada y proyecciones',
   'Exportación de datos (CSV)',
   'Alertas inteligentes',
