@@ -63,7 +63,7 @@ async function getUserFromTelegramId(telegramChatId: number) {
     .single();
 
   if (error || !user) return null;
-  return user as unknown as User;
+  return withScholarship(user as unknown as User);
 }
 
 async function getUserById(userId: string) {
@@ -74,7 +74,12 @@ async function getUserById(userId: string) {
     .eq('id', userId)
     .single();
   if (error || !user) return null;
-  return user as unknown as User;
+  return withScholarship(user as unknown as User);
+}
+
+async function withScholarship(user: User) {
+  const scholarship = await subscriptionsService.getActiveScholarship(user.id);
+  return { ...user, scholarship };
 }
 
 // Resuelve el usuario que actúa en este update.

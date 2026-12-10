@@ -97,6 +97,9 @@ export default function PricingSection() {
       <p className="mt-6 text-center text-sm text-muted-foreground">
         Cobro en ARS al tipo de cambio oficial · Sin permanencia · Cancela cuando quieras
       </p>
+      <p className="mt-2 text-center text-sm text-muted-foreground">
+        Por cada 4 Premium, becamos 1 a quien no puede pagarlo.
+      </p>
     </section>
   );
 }

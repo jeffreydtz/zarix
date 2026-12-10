@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useEffect, useRef } from 'react';
-import { effectivePlan } from '@/lib/plans/rules';
+import { effectivePlan, formatScholarshipEndDate, type PlanSource } from '@/lib/plans/rules';
 import type { User } from '@/types/database';
 import { useRouter } from 'next/navigation';
 import { presentationPreferencesSchema, type PresentationCurrency } from '@/lib/presentation-preferences';
@@ -60,6 +60,8 @@ export default function SettingsForm({
     user.grace_period_end
   );
   const [currentPeriodEnd, setCurrentPeriodEnd] = useState<string | null>(user.current_period_end);
+  const [scholarship, setScholarship] = useState<{ starts_at: string; ends_at: string } | null>(null);
+  const [planSourceName, setPlanSourceName] = useState<PlanSource | null>(null);
   const [preapprovalId, setPreapprovalId] = useState<string | null>(user.mp_preapproval_id);
   const billingInFlight = useRef(false);
   const subscriptionVersion = useRef(0);
@@ -114,12 +116,28 @@ export default function SettingsForm({
         if (typeof d?.grace_period_end === 'string' || d?.grace_period_end === null) {
           setGracePeriodEnd(d.grace_period_end ?? null);
         }
+        if (typeof d?.scholarship?.starts_at === 'string' && typeof d?.scholarship?.ends_at === 'string') {
+          setScholarship({ starts_at: d.scholarship.starts_at, ends_at: d.scholarship.ends_at });
+        } else if (d && Object.prototype.hasOwnProperty.call(d, 'scholarship')) {
+          setScholarship(null);
+        }
+        if (d?.plan_source === 'paid' || d?.plan_source === 'scholarship') {
+          setPlanSourceName(d.plan_source);
+        } else if (d && Object.prototype.hasOwnProperty.call(d, 'plan_source')) {
+          setPlanSourceName(null);
+        }
       })
       .catch(() => {});
   }, []);
 
-  const hasPremiumAccess = effectivePlan({ status: subscriptionStatus, current_period_end: currentPeriodEnd, grace_period_end: gracePeriodEnd }) === 'premium';
+  const hasPremiumAccess = effectivePlan({
+    status: subscriptionStatus,
+    current_period_end: currentPeriodEnd,
+    grace_period_end: gracePeriodEnd,
+    scholarship,
+  }) === 'premium';
   const neverPaid = !preapprovalId && !currentPeriodEnd;
+  const isScholarshipPlan = planSourceName === 'scholarship';
   const isFreePlan = !hasPremiumAccess && subscriptionStatus !== 'PAST_DUE';
   const isPastDue = subscriptionStatus === 'PAST_DUE' && !hasPremiumAccess;
   const isGracePeriod = subscriptionStatus === 'GRACE_PERIOD' && hasPremiumAccess;
@@ -129,7 +147,7 @@ export default function SettingsForm({
     ACTIVE: 'Activa',
     GRACE_PERIOD: 'Periodo de gracia',
     PAST_DUE: 'Pago pendiente',
-    CANCELED: neverPaid ? 'Free' : 'Cancelada',
+    CANCELED: isScholarshipPlan ? 'Beca Premium solidario' : neverPaid ? 'Free' : 'Cancelada',
   };
 
   const startCheckout = async () => {
@@ -430,7 +448,12 @@ export default function SettingsForm({
             </span>
           )}
         </div>
-        {subscriptionStatus === 'CANCELED' && hasPremiumAccess && currentPeriodEnd && (
+        {isScholarshipPlan && scholarship && (
+          <p className="text-sm text-muted-foreground mb-3">
+            Beca Premium solidario hasta {formatScholarshipEndDate(scholarship.ends_at)}
+          </p>
+        )}
+        {subscriptionStatus === 'CANCELED' && hasPremiumAccess && currentPeriodEnd && !isScholarshipPlan && (
           <p className="text-sm text-muted-foreground mb-3">
             Renovación cancelada. Conservás Premium hasta el {new Date(currentPeriodEnd).toLocaleString('es-AR')}.
           </p>
@@ -444,7 +467,7 @@ export default function SettingsForm({
           >
             {billingLoading ? 'Procesando...' : 'Abrir checkout'}
           </button>
-          {preapprovalId && subscriptionStatus !== 'CANCELED' && (
+          {preapprovalId && subscriptionStatus !== 'CANCELED' && !isScholarshipPlan && (
             <button type="button" onClick={cancelSubscription} disabled={billingLoading}
               className="btn border border-destructive text-destructive disabled:opacity-50">
               Cancelar renovación

@@ -337,6 +337,7 @@ for(const legacyGrants of [false,true]) {
       await service(db,"INSERT INTO rate_limit_counters(key,count,window_start) VALUES('synthetic-recovery',1,'2026-10-24T12:00:00Z')");
       await service(db,"INSERT INTO inbound_email_mailboxes(user_id,token_hash,token_prefix) VALUES($1,$2,'zrxm_synth00')",[ids.a,digest('synthetic-mailbox')]);
       await service(db,"INSERT INTO user_benchmark_settings(user_id,plazo_fijo_tna) VALUES($1,30)",[ids.a]);
+      await service(db,"INSERT INTO premium_grants(user_id,starts_at,ends_at,source,reason) VALUES($1,'2026-01-01T00:00:00Z','2027-01-01T00:00:00Z','organizacion','Beca sintética de recuperación')",[ids.a]);
       const data=await snapshot(db);
       assert.ok(Object.values(data).every(value=>JSON.parse(value).length>0),'Each application table must contain recovery fixtures');
       return {rowCounts:Object.fromEntries(Object.entries(data).map(([name,value])=>[name,JSON.parse(value).length]))};

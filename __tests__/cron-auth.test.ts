@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { verifyCronBearer } from '@/lib/cron-auth';
+import { verifyAdminBearer } from '@/lib/admin-auth';
 
 describe('verifyCronBearer', () => {
   it('fails closed when no secret is configured', () => {
@@ -30,5 +31,24 @@ describe('verifyCronBearer', () => {
   it('does not treat the "Bearer " prefix as part of the secret', () => {
     // token after the prefix is empty; secret non-empty -> length mismatch -> false
     expect(verifyCronBearer('Bearer ', 'x')).toBe(false);
+  });
+});
+
+describe('verifyAdminBearer', () => {
+  it('fails closed without ADMIN_API_SECRET', () => {
+    const previous = process.env.ADMIN_API_SECRET;
+    delete process.env.ADMIN_API_SECRET;
+    expect(verifyAdminBearer('Bearer topsecret')).toBe(false);
+    if (previous === undefined) delete process.env.ADMIN_API_SECRET;
+    else process.env.ADMIN_API_SECRET = previous;
+  });
+
+  it('accepts only the configured admin bearer', () => {
+    const previous = process.env.ADMIN_API_SECRET;
+    process.env.ADMIN_API_SECRET = 'admin-secret';
+    expect(verifyAdminBearer('Bearer admin-secret')).toBe(true);
+    expect(verifyAdminBearer('Bearer other-secret')).toBe(false);
+    if (previous === undefined) delete process.env.ADMIN_API_SECRET;
+    else process.env.ADMIN_API_SECRET = previous;
   });
 });

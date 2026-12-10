@@ -1,4 +1,4 @@
-import { effectivePlan, PLAN_LIMITS } from '@/lib/plans/rules';
+import { effectivePlan, PLAN_LIMITS, planSource } from '@/lib/plans/rules';
 import { NextResponse } from 'next/server';
 import { createClient } from '@/lib/supabase/server';
 import { subscriptionsService } from '@/lib/services/subscriptions';
@@ -21,11 +21,14 @@ export async function GET() {
       return NextResponse.json({ error: 'User not found' }, { status: 404 });
     }
 
+    const plan = effectivePlan(state);
     return NextResponse.json({
       ...state,
-      plan: effectivePlan(state),
-      limits: PLAN_LIMITS[effectivePlan(state)],
+      plan,
+      plan_source: planSource(state),
+      limits: PLAN_LIMITS[plan],
       can_use_orchestrator: subscriptionsService.hasOrchestratorAccess(state),
+      is_paid: subscriptionsService.isPaidBillingAccount(state),
     });
   } catch (error) {
     console.error('subscription GET error:', error);

@@ -50,7 +50,12 @@ vi.mock('@/lib/ai/prompts', () => ({ sanitizeForPrompt: (value: string) => value
 vi.mock('@/lib/services/botSessions', () => ({
   appendBotTurn: mocks.append, clearBotSession: vi.fn(), getStoredTurns: async () => [], storedTurnsToGeminiHistory: () => [],
 }));
-vi.mock('@/lib/services/subscriptions', () => ({ subscriptionsService: { hasOrchestratorAccess: () => true } }));
+vi.mock('@/lib/services/subscriptions', () => ({
+  subscriptionsService: {
+    hasOrchestratorAccess: () => true,
+    getActiveScholarship: async () => null,
+  },
+}));
 vi.mock('@/lib/services/internal-ai-chat', () => ({ processInternalAiChatMessage: mocks.chat }));
 vi.mock('@/lib/plans/service', () => ({ withPlanQuota: async (_input: unknown, task: () => unknown) => task(), AmbiguousPlanWorkError: class extends Error {} }));
 vi.mock('@/lib/notification-schedule', () => ({ buildTelegramSummaryScheduleLines: vi.fn() }));
