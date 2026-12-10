@@ -128,6 +128,108 @@ try {
       'ACTIVE'
     );
   });
+
+  const scholarId = '44444444-4444-4444-8444-444444444444';
+  const paidIds = [
+    '55555555-5555-4555-8555-555555555551',
+    '55555555-5555-4555-8555-555555555552',
+    '55555555-5555-4555-8555-555555555553',
+    '55555555-5555-4555-8555-555555555554',
+    '55555555-5555-4555-8555-555555555555',
+    '55555555-5555-4555-8555-555555555556',
+    '55555555-5555-4555-8555-555555555557',
+    '55555555-5555-4555-8555-555555555558',
+  ];
+  await db.query('INSERT INTO auth.users(id,email) VALUES ($1,$2)', [scholarId, 'test-scholar@zarix.invalid']);
+  for (let i = 0; i < paidIds.length; i += 1) {
+    await db.query('INSERT INTO auth.users(id,email) VALUES ($1,$2)', [paidIds[i], `test-paid-${i}@zarix.invalid`]);
+  }
+
+  const grantAs = (role, userId, target, source = 'organizacion') => asRole(db, role, userId, async (tx) =>
+    (await tx.query(
+      'SELECT public.grant_premium_scholarship($1,$2,$3,NULL) AS grant',
+      [target, source, 'beca de prueba']
+    )).rows[0].grant
+  );
+  const markPaid = async (id, n) => {
+    await db.query(
+      "UPDATE users SET status='ACTIVE', mp_preapproval_id=$2 WHERE id=$1",
+      [id, `preapproval-paid-${n}`]
+    );
+  };
+
+  await test('grandfathered ACTIVE without Mercado Pago does not create scholarship quota', async () => {
+    assert.equal(await count('SELECT public.paid_premium_count() AS n'), 0);
+    assert.equal(await count('SELECT public.active_premium_scholarship_count() AS n'), 0);
+    await rejectsPlan(() => grantAs('service_role', null, scholarId), 'premium_scholarship_quota');
+  });
+
+  await test('authenticated clients cannot insert grants or call the admin RPC', async () => {
+    await assert.rejects(
+      () => asRole(db, 'authenticated', scholarId, (tx) => tx.query(
+        `INSERT INTO premium_grants(user_id,starts_at,ends_at,source,reason)
+         VALUES ($1,now(),now()+interval '12 months','organizacion','no')`,
+        [scholarId]
+      )),
+      (error) => /permission denied|premium_scholarship_forbidden/i.test(messageOf(error))
+    );
+    await assert.rejects(
+      () => grantAs('authenticated', scholarId, scholarId),
+      (error) => /permission denied|premium_scholarship_forbidden/i.test(messageOf(error))
+    );
+  });
+
+  await test('four paid Premium seats open one 12-month scholarship', async () => {
+    for (let i = 0; i < 4; i += 1) await markPaid(paidIds[i], i + 1);
+    assert.equal(await count('SELECT public.paid_premium_count() AS n'), 4);
+    const grant = await grantAs('service_role', null, scholarId);
+    assert.equal(grant.user_id, scholarId);
+    assert.equal(grant.source, 'organizacion');
+    const term = (await db.query(
+      `SELECT starts_at, ends_at, (ends_at = starts_at + interval '12 months') AS twelve_months
+       FROM premium_grants WHERE id=$1`,
+      [grant.id]
+    )).rows[0];
+    assert.equal(term.twelve_months, true);
+    assert.equal(await count('SELECT public.user_is_premium($1)::int AS n', [scholarId]), 1);
+    assert.equal(await count('SELECT public.plan_account_limit($1) AS n', [scholarId]), 20);
+    assert.equal(await count('SELECT public.paid_premium_count() AS n'), 4);
+    assert.equal(await count('SELECT public.active_premium_scholarship_count() AS n'), 1);
+  });
+
+  await test('a live scholarship does not count as paid and fills the quota until the next four payments', async () => {
+    await rejectsPlan(() => grantAs('service_role', null, scholarId), 'premium_scholarship_already_active');
+    const extraId = '66666666-6666-4666-8666-666666666666';
+    await db.query('INSERT INTO auth.users(id,email) VALUES ($1,$2)', [extraId, 'test-scholar-2@zarix.invalid']);
+    for (let i = 4; i < 7; i += 1) await markPaid(paidIds[i], i + 1);
+    assert.equal(await count('SELECT public.paid_premium_count() AS n'), 7);
+    await rejectsPlan(() => grantAs('service_role', null, extraId), 'premium_scholarship_quota');
+    await markPaid(paidIds[7], 8);
+    assert.equal(await count('SELECT public.paid_premium_count() AS n'), 8);
+    const second = await grantAs('service_role', null, extraId, 'postulacion');
+    assert.equal(second.source, 'postulacion');
+    await rejectsPlan(() => grantAs('service_role', null, paidIds[0]), 'premium_scholarship_already_paid');
+  });
+
+  await test('an expired or revoked scholarship returns the account to Free without deleting data', async () => {
+    await db.query(
+      `UPDATE premium_grants SET starts_at=now()-interval '13 months', ends_at=now()-interval '1 month'
+       WHERE user_id=$1 AND revoked_at IS NULL`,
+      [scholarId]
+    );
+    assert.equal(await count('SELECT public.user_is_premium($1)::int AS n', [scholarId]), 0);
+    assert.equal(await count('SELECT public.plan_account_limit($1) AS n', [scholarId]), 3);
+    const extraGrant = (await db.query(
+      'SELECT id FROM premium_grants WHERE user_id=$1 ORDER BY created_at DESC LIMIT 1',
+      ['66666666-6666-4666-8666-666666666666']
+    )).rows[0];
+    await db.query('UPDATE premium_grants SET revoked_at=now() WHERE id=$1', [extraGrant.id]);
+    assert.equal(
+      await count('SELECT public.user_is_premium($1)::int AS n', ['66666666-6666-4666-8666-666666666666']),
+      0
+    );
+    assert.equal(await count('SELECT count(*) AS n FROM premium_grants'), 2);
+  });
 } finally {
   await db.close();
 }

@@ -23,7 +23,40 @@ export class RecurringRulesJob extends IterativeCronJob<any> {
       .eq('is_active', true);
 
     if (error) throw error;
-    return rules || [];
+    const items = rules || [];
+    if (items.length === 0) return items;
+
+    const userIds = [...new Set(items.map((rule) => rule.user_id).filter(Boolean))];
+    if (userIds.length === 0) return items;
+
+    const nowIso = new Date().toISOString();
+    const { data: grants, error: grantError } = await supabase
+      .from('premium_grants')
+      .select('id, user_id, starts_at, ends_at, source, revoked_at')
+      .in('user_id', userIds)
+      .is('revoked_at', null)
+      .lte('starts_at', nowIso)
+      .gte('ends_at', nowIso);
+    if (grantError) throw grantError;
+
+    const scholarshipByUser = new Map<string, { starts_at: string; ends_at: string; revoked_at: string | null }>();
+    for (const grant of grants ?? []) {
+      if (!scholarshipByUser.has(grant.user_id)) {
+        scholarshipByUser.set(grant.user_id, {
+          starts_at: grant.starts_at,
+          ends_at: grant.ends_at,
+          revoked_at: grant.revoked_at ?? null,
+        });
+      }
+    }
+
+    return items.map((rule) => ({
+      ...rule,
+      user: {
+        ...rule.user,
+        scholarship: scholarshipByUser.get(rule.user_id) ?? null,
+      },
+    }));
   }
 
   protected shouldProcess(rule: any): boolean {

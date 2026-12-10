@@ -39,4 +39,19 @@ describe('plan access', () => {
       message: PLAN_ERROR_MESSAGES.plan_premium_required.message,
     });
   });
+
+  it('reads an in-force scholarship as Premium without a paid subscription', async () => {
+    mocks.getUserState.mockResolvedValue({
+      status: 'CANCELED',
+      current_period_end: null,
+      grace_period_end: null,
+      mp_preapproval_id: null,
+      scholarship: { starts_at: '2026-01-01T00:00:00Z', ends_at: '2027-01-01T00:00:00Z' },
+    });
+    await expect(getUserPlan('scholar')).resolves.toMatchObject({
+      plan: 'premium',
+      source: 'scholarship',
+    });
+    await expect(requirePremium('scholar')).resolves.toBeUndefined();
+  });
 });

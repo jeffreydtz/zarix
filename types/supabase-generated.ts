@@ -695,6 +695,26 @@ isOneToOne: false
       referencedColumns: ["user_id","id"]
     }
                   ]
+                },"premium_grants": {
+                  Row: {
+                    "created_at": string,"ends_at": string,"granted_by": string | null,"id": string,"reason": string,"revoked_at": string | null,"source": string,"starts_at": string,"user_id": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "created_at"?: string,"ends_at": string,"granted_by"?: string | null,"id"?: string,"reason"?: string,"revoked_at"?: string | null,"source": string,"starts_at"?: string,"user_id": string
+                  }
+                  Update: {
+                    "created_at"?: string,"ends_at"?: string,"granted_by"?: string | null,"id"?: string,"reason"?: string,"revoked_at"?: string | null,"source"?: string,"starts_at"?: string,"user_id"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "premium_grants_user_id_fkey"
+      columns: ["user_id"]
+isOneToOne: false
+      referencedRelation: "users"
+      referencedColumns: ["id"]
+    }
+                  ]
                 },"personal_access_tokens": {
                   Row: {
                     "created_at": string,"expires_at": string | null,"hash_version": number,"id": string,"last_used_at": string | null,"name": string,"revoked_at": string | null,"scopes": string[],"token_hash": string,"token_prefix": string,"updated_at": string,"user_id": string
@@ -892,6 +912,18 @@ isOneToOne: false
                            },
 "link_telegram_to_user":
 { Args: { "p_telegram_chat_id": number,"p_user_id": string }; Returns: undefined
+                           },
+"paid_premium_count":
+{ Args: Record<PropertyKey, never>; Returns: number
+                           },
+"active_premium_scholarship_count":
+{ Args: Record<PropertyKey, never>; Returns: number
+                           },
+"user_has_active_premium_scholarship":
+{ Args: { "p_user_id": string }; Returns: boolean
+                           },
+"grant_premium_scholarship":
+{ Args: { "p_user_id": string,"p_source": string,"p_reason"?: string,"p_granted_by"?: string }; Returns: Json
                            },
 "plan_account_limit":
 { Args: { "p_user_id": string }; Returns: number

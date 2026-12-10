@@ -37,4 +37,15 @@ describe('plan policy (thesis 6.5.1 3/20 with grandfathering)', () => {
     expect(PLAN_ERROR_MESSAGES.plan_account_limit.message).toContain('3 en Free');
     expect(PLAN_ERROR_MESSAGES.plan_account_limit.message).toContain('20 en Premium');
   });
+
+  it('treats an in-force scholarship as Premium with source scholarship', () => {
+    const grant = { starts_at: '2026-01-01T00:00:00Z', ends_at: '2027-01-01T00:00:00Z' };
+    const state = {
+      status: 'CANCELED',
+      current_period_end: null,
+      grace_period_end: null,
+      scholarship: grant,
+    };
+    expect(effectivePlan(state, new Date('2026-06-01T00:00:00Z'))).toBe('premium');
+  });
 });

@@ -78,6 +78,17 @@ describe('CU-001 A06 recurring coordinator regressions',()=>{
     expect(new ProbeJob().eligible({ ...rule, user:{ status:'PAST_DUE', current_period_end:'2026-10-01', grace_period_end:null } })).toBe(false);
     expect(mocks.create).not.toHaveBeenCalled();
   });
+  it('runs recurrence for an in-force scholarship without a paid subscription',()=>{
+    expect(new ProbeJob().eligible({
+      ...rule,
+      user: {
+        status: 'CANCELED',
+        current_period_end: null,
+        grace_period_end: null,
+        scholarship: { starts_at: '2026-01-01T00:00:00Z', ends_at: '2027-01-01T00:00:00Z', revoked_at: null },
+      },
+    })).toBe(true);
+  });
   it('deactivates only rules strictly past their inclusive end',async()=>{
     const client=clientFor([{ data:null },{ data:[] }]);
     expect(await new ProbeJob().fetch(client)).toEqual([]);

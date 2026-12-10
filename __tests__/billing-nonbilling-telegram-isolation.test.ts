@@ -58,6 +58,7 @@ vi.mock('@/lib/services/botSessions', () => ({
 }));
 vi.mock('@/lib/services/subscriptions', () => ({ subscriptionsService: {
   hasOrchestratorAccess: (user: { status?: string; plan_tier?: string }) => user.status === 'ACTIVE' && user.plan_tier === 'premium',
+  getActiveScholarship: async () => null,
 } }));
 vi.mock('@/lib/services/internal-ai-chat', () => ({ processInternalAiChatMessage: mocks.chat }));
 vi.mock('@/lib/plans/service', () => ({ withPlanQuota: async (_input: unknown, work: () => unknown) => work(), AmbiguousPlanWorkError: class extends Error {} }));
