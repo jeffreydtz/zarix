@@ -51,7 +51,10 @@ vi.mock('@/lib/services/accounts', () => ({
 }));
 vi.mock('@/lib/services/transactions', () => ({ transactionsService: {}, excludedCurrenciesNote: vi.fn() }));
 vi.mock('@/lib/services/cotizaciones', () => ({ cotizacionesService: {} }));
-vi.mock('@/lib/ai/gemini', () => ({ getGeminiForUser: mocks.gemini, GeminiMissingKeyError: class extends Error {} }));
+vi.mock('@/lib/ai/gemini', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/ai/gemini')>();
+  return { ...actual, getGeminiForUser: mocks.gemini };
+});
 vi.mock('@/lib/ai/prompts', () => ({ sanitizeForPrompt: (s: string) => s }));
 vi.mock('@/lib/services/botSessions', () => ({
   appendBotTurn: mocks.append, clearBotSession: vi.fn(), getStoredTurns: async () => [], storedTurnsToGeminiHistory: () => [],

@@ -1,0 +1,166 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  GeminiClient,
+  RECEIPT_RESPONSE_SCHEMA,
+  buildGeminiGenerateConfig,
+  summarizeGeminiError,
+} from '@/lib/ai/gemini';
+import { geminiFunctionDeclarations } from '@/lib/ai/registry/gemini';
+
+const sdkResponse = (parts: unknown[], extras: Record<string, unknown> = {}) =>
+  new Response(JSON.stringify({
+    candidates: [{ content: { role: 'model', parts }, finishReason: 'STOP', ...extras }],
+  }));
+
+function requestBodies(): unknown[] {
+  return vi.mocked(fetch).mock.calls.map(([, init]) => JSON.parse(String((init as RequestInit)?.body ?? '{}')));
+}
+
+function blob(value: unknown): string {
+  return JSON.stringify(value);
+}
+
+describe('cheap Gemini model request config', () => {
+  it('omits temperature on Gemini 3.x and sets MINIMAL thinking', () => {
+    for (const model of ['gemini-3.1-flash-lite', 'gemini-3.5-flash-lite']) {
+      const config = buildGeminiGenerateConfig({ model, maxTokens: 2048, temperature: 0.3, tools: [] });
+      expect(config.temperature).toBeUndefined();
+      expect(config.thinkingConfig).toEqual({ thinkingLevel: 'MINIMAL', includeThoughts: false });
+      expect(config.thinkingConfig?.thinkingLevel).toBe('MINIMAL');
+      expect(config.automaticFunctionCalling).toEqual({ disable: true });
+    }
+  });
+
+  it('keeps temperature on 2.5-flash-lite and disables thinking so tool rounds are not truncated', () => {
+    const config = buildGeminiGenerateConfig({
+      model: 'gemini-2.5-flash-lite',
+      maxTokens: 2048,
+      temperature: 0.3,
+    });
+    expect(config.temperature).toBe(0.3);
+    expect(config.thinkingConfig).toEqual({ thinkingBudget: 0 });
+  });
+
+  it('does not disable thinking on default 2.5-flash', () => {
+    const config = buildGeminiGenerateConfig({
+      model: 'gemini-2.5-flash',
+      maxTokens: 2048,
+      temperature: 0.7,
+    });
+    expect(config.temperature).toBe(0.7);
+    expect(config.thinkingConfig).toBeUndefined();
+  });
+
+  it('sends JSON mime type plus a schema so 3.1-flash-lite photo extraction does not 400', () => {
+    const config = buildGeminiGenerateConfig({
+      model: 'gemini-3.1-flash-lite',
+      maxTokens: 1024,
+      json: true,
+      responseSchema: RECEIPT_RESPONSE_SCHEMA,
+    });
+    expect(config.responseMimeType).toBe('application/json');
+    expect(config.responseJsonSchema).toEqual(RECEIPT_RESPONSE_SCHEMA);
+  });
+});
+
+describe('Gemini function declarations for lite models', () => {
+  const declarations = geminiFunctionDeclarations();
+
+  it('omits parameters on empty read tools', () => {
+    for (const name of ['get_budget_status', 'get_portfolio', 'get_net_worth', 'get_accounts', 'get_quotes', 'list_recurring']) {
+      const decl = declarations.find((item) => item.name === name);
+      expect(decl, name).toBeTruthy();
+      expect(decl?.parametersJsonSchema).toBeUndefined();
+    }
+  });
+
+  it('advertises enums without format:enum and forbids extra properties', () => {
+    const create = declarations.find((item) => item.name === 'create_transaction');
+    const schema = create?.parametersJsonSchema as {
+      type: string;
+      additionalProperties: boolean;
+      required: string[];
+      properties: Record<string, { type?: string; enum?: string[]; format?: string }>;
+    };
+    expect(schema.type).toBe('object');
+    expect(schema.additionalProperties).toBe(false);
+    expect(schema.required).toEqual(expect.arrayContaining(['type', 'amount']));
+    expect(schema.properties.type).toEqual({ type: 'string', enum: ['expense', 'income', 'transfer'] });
+    expect(schema.properties.type.format).toBeUndefined();
+    expect(blob(schema)).not.toContain('"format":"enum"');
+    expect(blob(schema)).not.toContain('{type:null}');
+    expect(blob(schema)).not.toMatch(/"type":"null"/);
+  });
+});
+
+describe('summarizeGeminiError', () => {
+  it('keeps Google status/model and strips URLs and API keys', () => {
+    const error = Object.assign(
+      new Error('[400 Bad Request] https://generativelanguage.googleapis.com/v1beta/models/x?key=AIzaSySecret12 Function call is missing a thought_signature'),
+      { status: 400, model: 'gemini-3.5-flash-lite' }
+    );
+    const summary = summarizeGeminiError(error);
+    expect(summary).toEqual({
+      message: expect.stringMatching(/thought_signature/i),
+      status: 400,
+      model: 'gemini-3.5-flash-lite',
+    });
+    expect(summary.message).not.toContain('AIza');
+    expect(summary.message).not.toContain('http');
+  });
+
+  it('does not forward arbitrary Error.message that may contain user text or tokens', () => {
+    const summary = summarizeGeminiError(new Error('cnf10-error-private-canary secret-token user-text'));
+    expect(summary.message).toBe('provider_error');
+    expect(summary.message).not.toContain('canary');
+    expect(summary.status).toBeNull();
+  });
+});
+
+describe('GeminiClient tool loop on @google/genai', () => {
+  beforeEach(() => {
+    vi.stubEnv('GEMINI_MODEL_FULL', 'gemini-3.5-flash-lite');
+    vi.stubEnv('GEMINI_MODEL_LITE', 'gemini-3.5-flash-lite');
+    vi.stubEnv('GEMINI_TIMEOUT_MS', '500');
+    vi.stubGlobal('fetch', vi.fn());
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+  });
+
+  it('replays thought signatures and function call ids on the tool-response turn', async () => {
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(sdkResponse([{
+        thoughtSignature: 'sig-lite-1',
+        functionCall: { id: 'call-1', name: 'create_transaction', args: { type: 'expense', amount: '80' } },
+      }]))
+      .mockResolvedValueOnce(sdkResponse([{ text: 'Listo, lo registré.' }]));
+
+    const onToolCall = vi.fn().mockResolvedValue({ success: true });
+    const result = await new GeminiClient('isolated-test-key').chatWithTools('sí', {
+      functionDeclarations: geminiFunctionDeclarations(),
+      onToolCall,
+    });
+
+    expect(onToolCall).toHaveBeenCalledWith('create_transaction', { type: 'expense', amount: 80 });
+    expect(result.text).toMatch(/Listo/);
+    expect(fetch).toHaveBeenCalledTimes(2);
+    const second = blob(requestBodies()[1]);
+    expect(second).toMatch(/thoughtSignature|thought_signature/);
+    expect(second).toContain('sig-lite-1');
+    expect(second).toContain('call-1');
+    expect(second).toMatch(/functionResponse|function_response/);
+  });
+
+  it('sends a receipt JSON schema on photo extraction', async () => {
+    vi.mocked(fetch).mockResolvedValue(sdkResponse([{ text: '{"found":true,"amount":1}' }]));
+    await new GeminiClient('isolated-test-key').chatWithImage('ticket', 'ZmFrZQ==', 'image/jpeg', {
+      responseSchema: RECEIPT_RESPONSE_SCHEMA,
+    });
+    const body = blob(requestBodies()[0]);
+    expect(body).toContain('application/json');
+    expect(body).toContain('"found"');
+    expect(body).not.toMatch(/"temperature"\s*:\s*0\.7/);
+  });
+});

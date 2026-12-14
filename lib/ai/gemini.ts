@@ -1,26 +1,217 @@
 import { AmbiguousFinancialMutationError } from '@/lib/financial-mutation-error';
-import { GoogleGenerativeAI, Content, type FunctionDeclaration } from '@google/generative-ai';
+import { GoogleGenAI, ThinkingLevel, type Content, type FunctionDeclaration, type GenerateContentConfig, type Part } from '@google/genai';
+import type { GeminiFunctionDeclaration } from '@/lib/ai/registry/gemini';
 
-const GEMINI_LITE_MODEL = process.env.GEMINI_MODEL_LITE || 'gemini-2.5-flash-lite';
-const GEMINI_FULL_MODEL = process.env.GEMINI_MODEL_FULL || 'gemini-2.5-flash';
+function liteModelName(): string {
+  return process.env.GEMINI_MODEL_LITE || 'gemini-2.5-flash-lite';
+}
+
+function fullModelName(): string {
+  return process.env.GEMINI_MODEL_FULL || 'gemini-2.5-flash';
+}
 
 export type GeminiTier = 'lite' | 'full';
 
-// Gemini exige que el historial empiece con un turno `user` (y alterne).
-// Un historial que arranca con `model` (p. ej. un saludo del asistente como
-// primer mensaje) tira: "First content should be with role 'user', got model".
-// Recortamos los turnos `model` iniciales; el mensaje nuevo pasa a ser el
-// primer `user` si no quedó ninguno.
-function trimHistoryToUserStart(history: Content[]): Content[] {
-  const firstUser = history.findIndex((c) => c.role === 'user');
-  return firstUser === -1 ? [] : history.slice(firstUser);
-}
+/** History turns we persist and replay. Text-only; thought signatures live only inside a tool round. */
+export type GeminiContent = {
+  role: 'user' | 'model';
+  parts: Array<{ text: string }>;
+};
 
 export interface GeminiChatOptions {
   tier?: GeminiTier;
-  history?: Content[];
+  history?: GeminiContent[];
   systemInstruction?: string;
   maxTokens?: number;
+  json?: boolean;
+  responseSchema?: Record<string, unknown>;
+}
+
+/** Structured receipt JSON for photo OCR. JSON-mode without a schema 400s on gemini-3.1-flash-lite. */
+export const RECEIPT_RESPONSE_SCHEMA: Record<string, unknown> = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['found'],
+  properties: {
+    found: { type: 'boolean' },
+    amount: { type: 'number' },
+    currency: { type: 'string' },
+    merchant: { type: 'string' },
+    date: { type: 'string' },
+    category: { type: 'string' },
+    suggestedAccount: { type: 'string' },
+    confidence: { type: 'string', enum: ['high', 'medium', 'low'] },
+    description: { type: 'string' },
+    message: { type: 'string' },
+  },
+};
+
+export function modelNameForTier(tier: GeminiTier): string {
+  return tier === 'lite' ? liteModelName() : fullModelName();
+}
+
+export function isGemini3Model(model: string): boolean {
+  return /gemini-3/i.test(model);
+}
+
+export function isGeminiLiteModel(model: string): boolean {
+  return /flash-lite/i.test(model);
+}
+
+/**
+ * Per-model GenerateContent config. Cheap Gemini 3.x lite models reject or ignore
+ * sampling params and require thought signatures on tool rounds; 2.5-flash-lite
+ * eats the output budget if thinking stays on.
+ */
+export function buildGeminiGenerateConfig(input: {
+  model: string;
+  maxTokens: number;
+  temperature?: number;
+  json?: boolean;
+  responseSchema?: Record<string, unknown>;
+  systemInstruction?: string;
+  tools?: GeminiFunctionDeclaration[];
+}): GenerateContentConfig {
+  const config: GenerateContentConfig = {
+    maxOutputTokens: input.maxTokens,
+    automaticFunctionCalling: { disable: true },
+  };
+
+  if (isGemini3Model(input.model)) {
+    config.thinkingConfig = { thinkingLevel: ThinkingLevel.MINIMAL, includeThoughts: false };
+  } else {
+    if (input.temperature != null) config.temperature = input.temperature;
+    if (isGeminiLiteModel(input.model)) {
+      config.thinkingConfig = { thinkingBudget: 0 };
+    }
+  }
+
+  if (input.json) {
+    config.responseMimeType = 'application/json';
+    config.responseJsonSchema = input.responseSchema ?? { type: 'object' };
+  }
+
+  if (input.systemInstruction) config.systemInstruction = input.systemInstruction;
+  if (input.tools?.length) {
+    config.tools = [{ functionDeclarations: input.tools as FunctionDeclaration[] }];
+  }
+
+  return config;
+}
+
+const SECRET_FRAGMENT = /AIza[0-9A-Za-z_-]{8,}|key=[^&\s'"]+|Bearer\s+\S+|token=[^&\s'"]+/gi;
+const URL_RE = /https?:\/\/[^\s"'\\]+/gi;
+const GOOGLE_STATUS =
+  /\b(INVALID_ARGUMENT|FAILED_PRECONDITION|RESOURCE_EXHAUSTED|PERMISSION_DENIED|NOT_FOUND|UNAVAILABLE|DEADLINE_EXCEEDED|MALFORMED_FUNCTION_CALL)\b/;
+
+function looksLikeProviderApiError(text: string): boolean {
+  return Boolean(
+    GOOGLE_STATUS.test(text) ||
+      /\[\d{3}\b/.test(text) ||
+      /generativelanguage|thought_signature|function call|temperature|responseMimeType|quota|INVALID_/i.test(
+        text
+      )
+  );
+}
+
+/**
+ * Log-safe provider failure: message + HTTP status + model. Strips URLs/keys and
+ * drops arbitrary Error.message that may contain user text or tokens.
+ */
+export function summarizeGeminiError(
+  error: unknown,
+  model?: string
+): { message: string; status: number | null; model: string | null } {
+  const err = error as {
+    status?: unknown;
+    statusCode?: unknown;
+    code?: unknown;
+    message?: unknown;
+    name?: unknown;
+    model?: unknown;
+  } | null;
+  const numericStatus = [err?.status, err?.statusCode, err?.code]
+    .map((value) => (typeof value === 'number' ? value : Number(value)))
+    .find((value) => Number.isInteger(value) && value >= 400 && value < 600);
+  const raw = typeof err?.message === 'string' && err.message.trim() ? err.message : '';
+  const stripped = raw.replace(URL_RE, '[url]').replace(SECRET_FRAGMENT, '[redacted]');
+  const http = stripped.match(/\[(\d{3})\b/);
+  const google = stripped.match(GOOGLE_STATUS);
+  const status = numericStatus ?? (http ? Number(http[1]) : null);
+  const taggedModel =
+    model ||
+    (typeof err?.model === 'string' && err.model.trim() ? err.model : null);
+  if (!looksLikeProviderApiError(stripped)) {
+    const name = typeof err?.name === 'string' && err.name.trim() && err.name !== 'Error' ? err.name : 'provider_error';
+    return { message: name, status, model: taggedModel };
+  }
+  const afterStatus = stripped.match(/\]\s*(.+)$/);
+  const reason = (afterStatus?.[1] || stripped).replace(/\s+/g, ' ').trim().slice(0, 180);
+  const message = [google?.[1], reason].filter(Boolean).join(': ').slice(0, 240);
+  return { message: message || 'provider_error', status, model: taggedModel };
+}
+
+function tagErrorModel(error: unknown, model: string): void {
+  if (error && typeof error === 'object' && !('model' in error)) {
+    Object.defineProperty(error, 'model', { value: model, enumerable: false, configurable: true });
+  }
+}
+
+function coerceToolArgs(args: unknown): Record<string, unknown> {
+  let obj: Record<string, unknown> = {};
+  if (typeof args === 'string') {
+    try {
+      const parsed = JSON.parse(args);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        obj = parsed as Record<string, unknown>;
+      }
+    } catch {
+      obj = {};
+    }
+  } else if (args && typeof args === 'object' && !Array.isArray(args)) {
+    obj = { ...(args as Record<string, unknown>) };
+  }
+
+  const coerceNumber = (value: unknown): unknown => {
+    if (typeof value === 'string' && value.trim() !== '' && Number.isFinite(Number(value))) {
+      return Number(value);
+    }
+    return value;
+  };
+
+  for (const key of ['amount', 'limit', 'installments']) {
+    if (key in obj) obj[key] = coerceNumber(obj[key]);
+  }
+  if (Array.isArray(obj.transactions)) {
+    obj.transactions = obj.transactions.map((item) => {
+      if (!item || typeof item !== 'object' || Array.isArray(item)) return item;
+      const tx = { ...(item as Record<string, unknown>) };
+      if ('amount' in tx) tx.amount = coerceNumber(tx.amount);
+      if ('installments' in tx) tx.installments = coerceNumber(tx.installments);
+      return tx;
+    });
+  }
+  return obj;
+}
+
+function modelContentFromResponse(response: { candidates?: Array<{ content?: Content }> }): Content | null {
+  const content = response.candidates?.[0]?.content;
+  if (!content?.parts?.length) return null;
+  return {
+    role: content.role === 'user' ? 'user' : 'model',
+    parts: content.parts as Part[],
+  };
+}
+
+function extractText(response: { text?: string }): string {
+  const text = response.text;
+  return typeof text === 'string' ? text.trim() : '';
+}
+
+// Gemini exige que el historial empiece con un turno `user` (y alterne).
+function trimHistoryToUserStart(history: GeminiContent[]): GeminiContent[] {
+  const firstUser = history.findIndex((c) => c.role === 'user');
+  return firstUser === -1 ? [] : history.slice(firstUser);
 }
 
 export class GeminiMissingKeyError extends Error {
@@ -48,20 +239,18 @@ export function getTierForRequest(message: string, hasMedia: boolean): GeminiTie
   ];
 
   const lowerMessage = message.toLowerCase();
-  const shouldUseLite = !expensiveKeywords.some((keyword) =>
-    lowerMessage.includes(keyword)
-  );
+  const shouldUseLite = !expensiveKeywords.some((keyword) => lowerMessage.includes(keyword));
   return shouldUseLite ? 'lite' : 'full';
 }
 
 export class GeminiClient {
-  private readonly genAI: GoogleGenerativeAI;
+  private readonly genAI: GoogleGenAI;
 
   constructor(apiKey: string) {
     if (!apiKey?.trim()) {
       throw new Error('GeminiClient: empty API key');
     }
-    this.genAI = new GoogleGenerativeAI(apiKey.trim());
+    this.genAI = new GoogleGenAI({ apiKey: apiKey.trim() });
   }
 
   private async withDeadline<T>(run: (signal: AbortSignal) => Promise<T>): Promise<T> {
@@ -76,37 +265,56 @@ export class GeminiClient {
     }
   }
 
-  async chat(
-    message: string,
-    options: GeminiChatOptions = {}
-  ): Promise<string> {
+  private async generate(
+    model: string,
+    contents: Content[],
+    config: GenerateContentConfig,
+    signal: AbortSignal
+  ) {
+    try {
+      return await this.genAI.models.generateContent({
+        model,
+        contents,
+        config: { ...config, abortSignal: signal },
+      });
+    } catch (error) {
+      tagErrorModel(error, model);
+      throw error;
+    }
+  }
+
+  async chat(message: string, options: GeminiChatOptions = {}): Promise<string> {
     const {
       tier = 'lite',
       history = [],
       systemInstruction,
       maxTokens = 2048,
+      json = true,
+      responseSchema,
     } = options;
 
-    const modelName = tier === 'lite' ? GEMINI_LITE_MODEL : GEMINI_FULL_MODEL;
+    const model = modelNameForTier(tier);
+    const contents: Content[] = [
+      ...trimHistoryToUserStart(history),
+      { role: 'user', parts: [{ text: message }] },
+    ];
 
-    const model = this.genAI.getGenerativeModel({
-      model: modelName,
-      systemInstruction: systemInstruction,
-      generationConfig: {
-        responseMimeType: 'application/json',
-      },
-    });
-
-    const chat = model.startChat({
-      history: trimHistoryToUserStart(history),
-      generationConfig: {
-        maxOutputTokens: maxTokens,
-        temperature: 0.7,
-      },
-    });
-
-    const result = await this.withDeadline(signal => chat.sendMessage(message, { signal }));
-    return result.response.text();
+    const result = await this.withDeadline((signal) =>
+      this.generate(
+        model,
+        contents,
+        buildGeminiGenerateConfig({
+          model,
+          maxTokens,
+          temperature: 0.7,
+          json,
+          responseSchema,
+          systemInstruction,
+        }),
+        signal
+      )
+    );
+    return extractText(result);
   }
 
   /**
@@ -114,14 +322,17 @@ export class GeminiClient {
    * una con `onToolCall` y le devolvemos el resultado, en loop, hasta que produzca
    * texto final (o se agoten las rondas). No usa responseMimeType JSON: el output
    * final es prosa en rioplatense.
+   *
+   * Replays the full model content (including thought signatures) and echoes
+   * functionCall.id on each FunctionResponse — required by Gemini 3.x lite.
    */
   async chatWithTools(
     message: string,
     options: {
       tier?: GeminiTier;
-      history?: Content[];
+      history?: GeminiContent[];
       systemInstruction?: string;
-      functionDeclarations: FunctionDeclaration[];
+      functionDeclarations: GeminiFunctionDeclaration[];
       allowedToolNames?: ReadonlySet<string>;
       onToolCall: (name: string, args: Record<string, unknown>) => Promise<Record<string, unknown>>;
       maxTokens?: number;
@@ -139,51 +350,64 @@ export class GeminiClient {
       maxRounds = 8,
     } = options;
 
-    const modelName = tier === 'lite' ? GEMINI_LITE_MODEL : GEMINI_FULL_MODEL;
-    const model = this.genAI.getGenerativeModel({
-      model: modelName,
+    const model = modelNameForTier(tier);
+    const config = buildGeminiGenerateConfig({
+      model,
+      maxTokens,
+      temperature: 0.3,
       systemInstruction,
-      tools: [{ functionDeclarations }],
+      tools: functionDeclarations,
     });
 
-    const chat = model.startChat({
-      history: trimHistoryToUserStart(history),
-      generationConfig: { maxOutputTokens: maxTokens, temperature: 0.3 },
-    });
+    const contents: Content[] = [
+      ...trimHistoryToUserStart(history),
+      { role: 'user', parts: [{ text: message }] },
+    ];
 
     return this.withDeadline(async (signal) => {
       const toolsUsed: string[] = [];
-      let result = await chat.sendMessage(message, { signal });
+      let result = await this.generate(model, contents, config, signal);
 
       for (let round = 0; round < maxRounds; round++) {
         signal.throwIfAborted();
-        const calls = result.response.functionCalls();
+        const calls = result.functionCalls;
         if (!calls || calls.length === 0) break;
 
-        const responses = [];
+        const modelContent = modelContentFromResponse(result);
+        if (modelContent) contents.push(modelContent);
+
+        const responseParts: Part[] = [];
         for (const call of calls) {
           signal.throwIfAborted();
-          toolsUsed.push(call.name);
+          const name = call.name || '';
+          toolsUsed.push(name);
           let toolResult: Record<string, unknown>;
-          if (allowedToolNames && !allowedToolNames.has(call.name)) {
+          if (!name || (allowedToolNames && !allowedToolNames.has(name))) {
             toolResult = { error: 'Herramienta no permitida.' };
           } else {
             try {
-              toolResult = await onToolCall(call.name, (call.args as Record<string, unknown>) ?? {});
+              toolResult = await onToolCall(name, coerceToolArgs(call.args));
             } catch (e) {
               if (e instanceof AmbiguousFinancialMutationError) throw e;
-              console.error('[gemini] tool error', call.name, e);
+              console.error('[gemini] tool error', name, summarizeGeminiError(e, model));
               toolResult = { error: 'No pude completar esa acción.' };
             }
           }
-          responses.push({ functionResponse: { name: call.name, response: toolResult ?? {} } });
+          responseParts.push({
+            functionResponse: {
+              ...(call.id ? { id: call.id } : {}),
+              name,
+              response: toolResult ?? {},
+            },
+          });
         }
 
+        contents.push({ role: 'user', parts: responseParts });
         signal.throwIfAborted();
-        result = await chat.sendMessage(responses, { signal });
+        result = await this.generate(model, contents, config, signal);
       }
 
-      const leftover = result.response.functionCalls();
+      const leftover = result.functionCalls;
       if (leftover && leftover.length > 0) {
         return {
           text: 'No pude terminar de procesar el pedido. ¿Lo reintentamos en partes más chicas?',
@@ -191,14 +415,7 @@ export class GeminiClient {
         };
       }
 
-      let text = '';
-      try {
-        text = result.response.text();
-      } catch (err) {
-        console.error('[gemini] failed to extract response text', err);
-        text = '';
-      }
-      return { text: text.trim(), toolsUsed };
+      return { text: extractText(result), toolsUsed };
     });
   }
 
@@ -213,37 +430,37 @@ export class GeminiClient {
       systemInstruction,
       maxTokens = 2048,
       json = true,
+      responseSchema,
     } = options;
 
-    const model = this.genAI.getGenerativeModel({
-      model: GEMINI_FULL_MODEL,
-      systemInstruction: systemInstruction,
-      generationConfig: json
-        ? {
-            responseMimeType: 'application/json',
-          }
-        : undefined,
-    });
-
-    const chat = model.startChat({
-      history: trimHistoryToUserStart(history),
-      generationConfig: {
-        maxOutputTokens: maxTokens,
-        temperature: 0.7,
-      },
-    });
-
-    const result = await this.withDeadline(signal => chat.sendMessage([
-      { text: message },
+    const model = fullModelName();
+    const contents: Content[] = [
+      ...trimHistoryToUserStart(history),
       {
-        inlineData: {
-          mimeType,
-          data: imageBase64,
-        },
+        role: 'user',
+        parts: [
+          { text: message },
+          { inlineData: { mimeType, data: imageBase64 } },
+        ],
       },
-    ], { signal }));
+    ];
 
-    return result.response.text();
+    const result = await this.withDeadline((signal) =>
+      this.generate(
+        model,
+        contents,
+        buildGeminiGenerateConfig({
+          model,
+          maxTokens,
+          temperature: 0.7,
+          json,
+          responseSchema: json ? responseSchema ?? { type: 'object' } : undefined,
+          systemInstruction,
+        }),
+        signal
+      )
+    );
+    return extractText(result);
   }
 
   shouldUseLiteTier(message: string, hasMedia: boolean): boolean {
@@ -282,4 +499,3 @@ export async function getGeminiForUser(userId: string): Promise<GeminiClient> {
 
   return createGeminiClient(key);
 }
-

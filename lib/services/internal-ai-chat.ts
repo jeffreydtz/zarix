@@ -1,8 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { withFinancialRequestContext } from '@/lib/financial-request-context';
 import { withPlanQuota, AmbiguousPlanWorkError } from '@/lib/plans/service';
-import type { Content } from '@google/generative-ai';
-import { getGeminiForUser } from '@/lib/ai/gemini';
+import { getGeminiForUser, type GeminiContent } from '@/lib/ai/gemini';
 import { buildBotSystemPrompt, type FinancialContext } from '@/lib/ai/prompts';
 import {
   BOT_FUNCTION_DECLARATIONS,
@@ -59,8 +58,8 @@ function parseLegacyActionJson(text: string): LegacyAction | null {
   return { tool: '', args: {}, response };
 }
 
-export function mapHistoryToGemini(history: InternalAiChatHistoryItem[] = []): Content[] {
-  const out: Content[] = [];
+export function mapHistoryToGemini(history: InternalAiChatHistoryItem[] = []): GeminiContent[] {
+  const out: GeminiContent[] = [];
   const capped = history.slice(-MAX_CHAT_HISTORY_TURNS);
   for (const h of capped) {
     const role = h?.role === 'model' ? 'model' : h?.role === 'user' ? 'user' : null;

@@ -1,4 +1,4 @@
-import type { Content } from '@google/generative-ai';
+import type { GeminiContent } from '@/lib/ai/gemini';
 import { createServiceClientSync } from '@/lib/supabase/server';
 
 /** Turnos guardados para reconstruir historial de Gemini (user/model alternados). */
@@ -6,7 +6,7 @@ export type StoredBotTurn = { role: 'user' | 'model'; text: string };
 
 const MAX_STORED_MESSAGES = 24; /** Máximo de mensajes user+model (≈12 intercambios). */
 
-export function storedTurnsToGeminiHistory(turns: StoredBotTurn[]): Content[] {
+export function storedTurnsToGeminiHistory(turns: StoredBotTurn[]): GeminiContent[] {
   return turns.map((t) => ({
     role: t.role === 'user' ? 'user' : 'model',
     parts: [{ text: t.text }],

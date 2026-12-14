@@ -9,6 +9,8 @@ import { withFinancialRequestContext } from '@/lib/financial-request-context';
 import {
   getGeminiForUser,
   GeminiMissingKeyError,
+  RECEIPT_RESPONSE_SCHEMA,
+  summarizeGeminiError,
 } from '@/lib/ai/gemini';
 import { transactionsService, excludedCurrenciesNote } from '@/lib/services/transactions';
 import { accountsService } from '@/lib/services/accounts';
@@ -520,7 +522,7 @@ Si no es un ticket/factura o no podés extraer información:
       prompt,
       base64,
       'image/jpeg',
-      { maxTokens: 1024 }
+      { maxTokens: 1024, responseSchema: RECEIPT_RESPONSE_SCHEMA }
     ));
 
     let parsed;
@@ -579,7 +581,7 @@ Si no es un ticket/factura o no podés extraer información:
     return ctx.reply(confirmMessage, { parse_mode: 'Markdown' });
 
   } catch (error) {
-    console.error('Photo processing error:');
+    console.error('Photo processing error:', summarizeGeminiError(error));
     if (error instanceof ApiError || error instanceof AmbiguousPlanWorkError) return ctx.reply(error.message);
     if (error instanceof GeminiMissingKeyError) {
       return ctx.reply(GEMINI_SETUP_MSG);
@@ -640,7 +642,7 @@ bot.on(message('document'), async (ctx) => {
         '. Nada se registró en el libro. Confirmalos en la app.'
     );
   } catch (error) {
-    console.error('Document processing error:');
+    console.error('Document processing error:', summarizeGeminiError(error));
     if (error instanceof ApiError || error instanceof AmbiguousPlanWorkError) return ctx.reply(error.message);
     if (error instanceof GeminiMissingKeyError) {
       return ctx.reply(GEMINI_SETUP_MSG);
@@ -732,7 +734,7 @@ bot.on(message('voice'), async (ctx) => {
       }
     }
   } catch (error) {
-    console.error('Voice processing error:');
+    console.error('Voice processing error:', summarizeGeminiError(error));
     if (error instanceof ApiError || error instanceof AmbiguousPlanWorkError) return ctx.reply(error.message);
     if (error instanceof GeminiMissingKeyError) {
       return ctx.reply(GEMINI_SETUP_MSG);
@@ -823,7 +825,7 @@ bot.on(message('text'), async (ctx) => {
       }
     }
   } catch (error: unknown) {
-    console.error('Bot error:');
+    console.error('Bot error:', summarizeGeminiError(error));
 
     if (error instanceof ApiError || error instanceof AmbiguousPlanWorkError) return ctx.reply(error.message);
     if (error instanceof GeminiMissingKeyError) {
@@ -835,8 +837,8 @@ bot.on(message('text'), async (ctx) => {
 });
 
   // Red de captura global: cualquier error no manejado en un handler cae acá.
-  bot.catch(async (_err, ctx) => {
-    console.error('Telegram handler error:');
+  bot.catch(async (err, ctx) => {
+    console.error('Telegram handler error:', summarizeGeminiError(err));
     try {
       await ctx.reply('Uy, algo falló de mi lado. Probá de nuevo en un toque.');
     } catch {

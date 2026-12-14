@@ -24,7 +24,7 @@
     "test:technical": "node scripts/run-technical-verification.mjs"
   },
   "dependencies": {
-    "@google/generative-ai": "^0.19.0",
+    "@google/genai": "^1.52.0",
     "@modelcontextprotocol/server": "^2.4.0",
     "@supabase/ssr": "^0.10.3",
     "@supabase/supabase-js": "^2.106.2",
