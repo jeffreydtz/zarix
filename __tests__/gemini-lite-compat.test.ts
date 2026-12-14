@@ -3,6 +3,7 @@ import {
   GeminiClient,
   RECEIPT_RESPONSE_SCHEMA,
   buildGeminiGenerateConfig,
+  isGeminiTimeoutError,
   summarizeGeminiError,
 } from '@/lib/ai/gemini';
 import { geminiFunctionDeclarations } from '@/lib/ai/registry/gemini';
@@ -128,6 +129,26 @@ describe('summarizeGeminiError', () => {
     expect(summary.message).not.toContain('canary');
     expect(summary.status).toBeNull();
   });
+
+  it('walks Error.cause so wrapped 429s still show RESOURCE_EXHAUSTED', () => {
+    const inner = Object.assign(new Error('[429 Too Many Requests] RESOURCE_EXHAUSTED'), {
+      status: 429,
+      model: 'gemini-2.5-flash-lite',
+    });
+    const wrapped = Object.assign(new Error('No se pudo confirmar el resultado.'), {
+      name: 'AmbiguousPlanWorkError',
+      cause: inner,
+    });
+    const summary = summarizeGeminiError(wrapped);
+    expect(summary.status).toBe(429);
+    expect(summary.message).toMatch(/RESOURCE_EXHAUSTED/);
+    expect(summary.model).toBe('gemini-2.5-flash-lite');
+  });
+
+  it('detects AbortError timeouts', () => {
+    expect(isGeminiTimeoutError(Object.assign(new Error('aborted'), { name: 'AbortError' }))).toBe(true);
+    expect(isGeminiTimeoutError(new Error('account 404 not found'))).toBe(false);
+  });
 });
 
 describe('GeminiClient tool loop on @google/genai', () => {
@@ -135,6 +156,7 @@ describe('GeminiClient tool loop on @google/genai', () => {
     vi.stubEnv('GEMINI_MODEL_FULL', 'gemini-3.5-flash-lite');
     vi.stubEnv('GEMINI_MODEL_LITE', 'gemini-3.5-flash-lite');
     vi.stubEnv('GEMINI_TIMEOUT_MS', '500');
+    vi.stubEnv('GEMINI_QUOTA_RETRY_MS', '0');
     vi.stubGlobal('fetch', vi.fn());
   });
   afterEach(() => {
@@ -164,6 +186,39 @@ describe('GeminiClient tool loop on @google/genai', () => {
     expect(second).toContain('sig-lite-1');
     expect(second).toContain('call-1');
     expect(second).toMatch(/functionResponse|function_response/);
+  });
+
+  it('retries generateContent once on HTTP 429', async () => {
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ error: { message: 'RESOURCE_EXHAUSTED', status: 'RESOURCE_EXHAUSTED', code: 429 } }), {
+          status: 429,
+          headers: { 'content-type': 'application/json' },
+        })
+      )
+      .mockResolvedValueOnce(sdkResponse([{ text: 'ok' }]));
+
+    const text = await new GeminiClient('isolated-test-key').chat('hola', { json: false });
+    expect(text).toBe('ok');
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it('skips the follow-up generate when stopAfterTools is set', async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(sdkResponse([{
+      functionCall: { id: 'call-1', name: 'create_transaction', args: { type: 'expense', amount: 80 } },
+    }]));
+
+    const onToolCall = vi.fn().mockResolvedValue({ success: true });
+    const result = await new GeminiClient('isolated-test-key').chatWithTools('gasté 80', {
+      functionDeclarations: geminiFunctionDeclarations(),
+      onToolCall,
+      stopAfterTools: true,
+    });
+
+    expect(onToolCall).toHaveBeenCalledOnce();
+    expect(result.toolsUsed).toEqual(['create_transaction']);
+    expect(result.text).toBe('');
+    expect(fetch).toHaveBeenCalledTimes(1);
   });
 
   it('sends a receipt JSON schema on photo extraction', async () => {

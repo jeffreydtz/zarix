@@ -1,7 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { withFinancialRequestContext } from '@/lib/financial-request-context';
 import { withPlanQuota, AmbiguousPlanWorkError } from '@/lib/plans/service';
-import { getGeminiForUser, isGeminiQuotaError, type GeminiContent } from '@/lib/ai/gemini';
+import { getGeminiForUser, type GeminiContent } from '@/lib/ai/gemini';
+import { stripUntrustedWrappers } from '@/lib/ai/registry/mask';
 import {
   HALLUCINATED_WRITE_REPLY,
   MISSING_READ_TOOL_REPLY,
@@ -119,6 +120,7 @@ export async function processInternalAiChatMessage(input: {
     fingerprint: input.eventFingerprint || JSON.stringify({ message: input.message, history: input.history ?? [] }),
   }, () => withFinancialRequestContext(financialKey, async () => {
     let writeAttempted = false;
+    const executed: ExecutedTransactionSummary[] = [];
     try {
       const messageText = input.prepareMessage ? await input.prepareMessage() : input.message;
       const systemPrompt = buildBotSystemPrompt(input.financialContext);
@@ -128,10 +130,6 @@ export async function processInternalAiChatMessage(input: {
       // function-calling y deja de llamar create_transaction (movimiento "responde
       // bien pero no impacta"). El costo extra es despreciable para este volumen.
       const tier = 'full' as const;
-
-      const gemini = await getGeminiForUser(input.userId);
-
-      const executed: ExecutedTransactionSummary[] = [];
       let writeCalls = 0;
       const successfulWrites = new Set<string>();
       const failedWrites: string[] = [];
@@ -189,22 +187,39 @@ export async function processInternalAiChatMessage(input: {
       let text = '';
       const toolsUsed: string[] = [];
       let modelToolNames: string[] = [];
-      try {
-        const chat = await gemini.chatWithTools(messageText.slice(0, MAX_CHAT_MESSAGE_CHARS), {
-          tier,
-          systemInstruction: systemPrompt,
-          history: mapHistoryToGemini(input.history),
-          functionDeclarations: BOT_FUNCTION_DECLARATIONS,
-          allowedToolNames: allowedTools,
-          maxTokens: 2048,
-          toolChoice,
-          onToolCall: async (name, args) => runTool(name, args),
-        });
-        text = chat.text;
-        toolsUsed.push(...chat.toolsUsed);
-        modelToolNames = [...chat.toolsUsed];
-      } catch (error) {
-        if (!isGeminiQuotaError(error) || intent !== 'query') throw error;
+      const filledWrite =
+        intent === 'write' ? completeFollowUpWriteArgs(messageText, input.history, listedAccounts) : null;
+      if (intent === 'query') {
+        const query = parseSpendingQuery(messageText);
+        await runTool('get_spending', query);
+        if (!toolsUsed.includes('get_spending')) toolsUsed.push('get_spending');
+      } else if (filledWrite && typeof filledWrite.amount === 'number') {
+        await runTool('create_transaction', filledWrite);
+        if (!toolsUsed.includes('create_transaction')) toolsUsed.push('create_transaction');
+      } else {
+        const gemini = await getGeminiForUser(input.userId);
+        try {
+          const chat = await gemini.chatWithTools(messageText.slice(0, MAX_CHAT_MESSAGE_CHARS), {
+            tier,
+            systemInstruction: systemPrompt,
+            history: mapHistoryToGemini(input.history),
+            functionDeclarations: BOT_FUNCTION_DECLARATIONS,
+            allowedToolNames: allowedTools,
+            maxTokens: 2048,
+            toolChoice,
+            stopAfterTools: intent === 'write',
+            onToolCall: async (name, args) => runTool(name, args),
+          });
+          text = chat.text;
+          toolsUsed.push(...chat.toolsUsed);
+          modelToolNames = [...chat.toolsUsed];
+        } catch (error) {
+          if (executed.length > 0) {
+            // Write already landed; confirmation is built from the ledger below.
+          } else {
+            throw error;
+          }
+        }
       }
 
       let assistantText = text;
@@ -277,6 +292,8 @@ export async function processInternalAiChatMessage(input: {
         message = cleanedModelText || 'Listo.';
       }
 
+      message = stripUntrustedWrappers(message);
+
       return {
         mode: pendingConfirm ? 'confirm' : didWrite ? 'executed' : 'chat',
         assistant_message: message,
@@ -285,6 +302,15 @@ export async function processInternalAiChatMessage(input: {
         raw_response: message,
       };
     } catch (error) {
+      if (executed.length > 0) {
+        const message = stripUntrustedWrappers(executed.map(executionSummaryLine).join('\n') || 'Listo.');
+        return {
+          mode: 'executed',
+          assistant_message: message,
+          executed,
+          raw_response: message,
+        };
+      }
       if (writeAttempted) throw new AmbiguousPlanWorkError(error);
       throw error;
     }

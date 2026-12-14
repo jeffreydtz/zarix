@@ -1,3 +1,5 @@
+import { stripUntrustedWrappers } from '@/lib/ai/registry/mask';
+
 /** Markers we used to stamp into bot history so the model would "remember" a write. Lite models copy them into user-facing text and skip the tool. */
 
 const INTERNAL_MARKER_RE = /⟦[^⟧]*⟧/g;
@@ -28,10 +30,12 @@ export const MISSING_READ_TOOL_REPLY =
   'No consulté tus datos en este turno. Preguntame de nuevo, por ejemplo: "cuánto gasté en comida este mes".';
 
 export function stripInternalHistoryMarkers(text: string): string {
-  return String(text || '')
-    .replace(INTERNAL_MARKER_RE, '')
-    .replace(/[ \t]+\n/g, '\n')
-    .trim();
+  return stripUntrustedWrappers(
+    String(text || '')
+      .replace(INTERNAL_MARKER_RE, '')
+      .replace(/[ \t]+\n/g, '\n')
+      .trim()
+  );
 }
 
 export function claimsUnverifiedWrite(text: string): boolean {
@@ -61,7 +65,9 @@ export function formatLedgerConfirmation(executed: {
   categoryName?: string;
 }): string {
   const parts = [`Listo, registré ${formatArsAmount(executed.amount)}`];
-  if (executed.categoryName?.trim()) parts.push(`en ${executed.categoryName.trim()}`);
-  if (executed.accountName?.trim()) parts.push(`con ${executed.accountName.trim()}`);
+  const category = stripUntrustedWrappers(executed.categoryName || '');
+  const account = stripUntrustedWrappers(executed.accountName || '');
+  if (category) parts.push(`en ${category}`);
+  if (account) parts.push(`con ${account}`);
   return `${parts.join(' ')}.`;
 }

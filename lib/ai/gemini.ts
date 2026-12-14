@@ -131,6 +131,30 @@ const URL_RE = /https?:\/\/[^\s"'\\]+/gi;
 const GOOGLE_STATUS =
   /\b(INVALID_ARGUMENT|FAILED_PRECONDITION|RESOURCE_EXHAUSTED|PERMISSION_DENIED|NOT_FOUND|UNAVAILABLE|DEADLINE_EXCEEDED|MALFORMED_FUNCTION_CALL)\b/;
 
+const DEFAULT_QUOTA_RETRY_MS = 1500;
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function quotaRetryDelayMs(): number {
+  const configured = Number(process.env.GEMINI_QUOTA_RETRY_MS);
+  if (Number.isFinite(configured) && configured >= 0) return Math.min(configured, 5_000);
+  return DEFAULT_QUOTA_RETRY_MS;
+}
+
+function errorCause(error: unknown): unknown {
+  if (!error || typeof error !== 'object' || !('cause' in error)) return undefined;
+  return (error as { cause?: unknown }).cause;
+}
+
+function errorName(error: unknown): string {
+  if (error && typeof error === 'object' && 'name' in error && typeof (error as { name?: unknown }).name === 'string') {
+    return (error as { name: string }).name;
+  }
+  return '';
+}
+
 function looksLikeProviderApiError(text: string): boolean {
   return Boolean(
     GOOGLE_STATUS.test(text) ||
@@ -147,8 +171,13 @@ function looksLikeProviderApiError(text: string): boolean {
  */
 export function summarizeGeminiError(
   error: unknown,
-  model?: string
+  model?: string,
+  seen: Set<unknown> = new Set()
 ): { message: string; status: number | null; model: string | null } {
+  if (error == null || seen.has(error)) {
+    return { message: 'provider_error', status: null, model: model ?? null };
+  }
+  seen.add(error);
   const err = error as {
     status?: unknown;
     statusCode?: unknown;
@@ -168,7 +197,14 @@ export function summarizeGeminiError(
   const taggedModel =
     model ||
     (typeof err?.model === 'string' && err.model.trim() ? err.model : null);
-  if (!looksLikeProviderApiError(stripped)) {
+  if (!looksLikeProviderApiError(stripped) && status == null) {
+    const cause = errorCause(error);
+    if (cause !== undefined && cause !== error) {
+      const inner = summarizeGeminiError(cause, taggedModel ?? undefined, seen);
+      if (inner.status != null || inner.message !== 'provider_error') {
+        return { ...inner, model: taggedModel || inner.model };
+      }
+    }
     const name = typeof err?.name === 'string' && err.name.trim() && err.name !== 'Error' ? err.name : 'provider_error';
     return { message: name, status, model: taggedModel };
   }
@@ -183,8 +219,20 @@ export function isGeminiQuotaError(error: unknown): boolean {
   return summary.status === 429 || /RESOURCE_EXHAUSTED/i.test(summary.message);
 }
 
+export function isGeminiTimeoutError(error: unknown, seen: Set<unknown> = new Set()): boolean {
+  if (error == null || seen.has(error)) return false;
+  seen.add(error);
+  if (errorName(error) === 'AbortError') return true;
+  const summary = summarizeGeminiError(error);
+  if (/aborted|timeout|DEADLINE_EXCEEDED/i.test(summary.message)) return true;
+  return isGeminiTimeoutError(errorCause(error), seen);
+}
+
 export const GEMINI_QUOTA_USER_REPLY =
   'Google se quedó sin cupo del modelo en este minuto. Reintentá en un rato.';
+
+export const GEMINI_TIMEOUT_USER_REPLY =
+  'Google tardó demasiado. Reintentá en un toque o escribime el gasto.';
 
 function tagErrorModel(error: unknown, model: string): void {
   if (error && typeof error === 'object' && !('model' in error)) {
@@ -299,15 +347,26 @@ export class GeminiClient {
     config: GenerateContentConfig,
     signal: AbortSignal
   ) {
-    try {
-      return await this.genAI.models.generateContent({
+    const run = () =>
+      this.genAI.models.generateContent({
         model,
         contents,
         config: { ...config, abortSignal: signal },
       });
+    try {
+      return await run();
     } catch (error) {
       tagErrorModel(error, model);
-      throw error;
+      if (signal.aborted || !isGeminiQuotaError(error)) throw error;
+      const wait = quotaRetryDelayMs();
+      if (wait > 0) await sleep(wait);
+      signal.throwIfAborted();
+      try {
+        return await run();
+      } catch (retryError) {
+        tagErrorModel(retryError, model);
+        throw retryError;
+      }
     }
   }
 
@@ -366,6 +425,8 @@ export class GeminiClient {
       maxTokens?: number;
       maxRounds?: number;
       toolChoice?: GeminiToolChoice;
+      /** After tools run, skip the extra generate. Confirmation is built in code. */
+      stopAfterTools?: boolean;
     }
   ): Promise<{ text: string; toolsUsed: string[] }> {
     const {
@@ -378,6 +439,7 @@ export class GeminiClient {
       maxTokens = 2048,
       maxRounds = 8,
       toolChoice,
+      stopAfterTools = false,
     } = options;
 
     const model = modelNameForTier(tier);
@@ -441,6 +503,9 @@ export class GeminiClient {
         }
 
         contents.push({ role: 'user', parts: responseParts });
+        if (stopAfterTools) {
+          return { text: '', toolsUsed };
+        }
         signal.throwIfAborted();
         result = await this.generate(model, contents, followupConfig, signal);
       }

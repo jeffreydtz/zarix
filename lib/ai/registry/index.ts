@@ -11,7 +11,7 @@ export {
 } from './catalog';
 export { executeRegistryTool } from './execute';
 export { geminiFunctionDeclarations, registryToolToGemini } from './gemini';
-export { maskSensitiveText, maskSensitiveValue, asUntrustedData, UNTRUSTED_INSTRUCTION } from './mask';
+export { maskSensitiveText, maskSensitiveValue, asUntrustedData, stripUntrustedWrappers, UNTRUSTED_INSTRUCTION } from './mask';
 export { TOOL_SCHEMAS, remoteConfirmSchema, remoteConfirmHasExtraFields, FROZEN_CONFIRM_KEYS } from './schemas';
 export { normalizeRegistryToolArgs, parseTicketProposal, mergeTicketProposal } from './normalize-args';
 export { loadRegistryFinancialContext } from './context';

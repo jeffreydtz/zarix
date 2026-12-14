@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   HALLUCINATED_WRITE_REPLY,
   claimsUnverifiedWrite,
+  formatArsAmount,
   formatLedgerConfirmation,
   looksLikeLedgerQuery,
   stripInternalHistoryMarkers,
@@ -9,6 +10,7 @@ import {
 } from '@/lib/ai/chat-guardrails';
 import {
   completeFollowUpWriteArgs,
+  formatSpendingReply,
   inferChatToolIntent,
   resolveListedAccount,
 } from '@/lib/ai/follow-up-write';
@@ -45,6 +47,19 @@ describe('internal history markers', () => {
     ]);
     expect(out[1].parts[0].text).toBe('Listo');
     expect(out[1].parts[0].text).not.toContain('⟦');
+  });
+
+  it('strips UNTRUSTED_USER_DATA wrappers from user-facing and replayed text', () => {
+    expect(
+      stripInternalHistoryMarkers('En <<UNTRUSTED_USER_DATA>>Comida<</UNTRUSTED_USER_DATA>> este mes gastaste $26.000.')
+    ).toBe('En Comida este mes gastaste $26.000.');
+    expect(
+      formatLedgerConfirmation({
+        amount: 1200,
+        categoryName: '<<UNTRUSTED_USER_DATA>>Alimentos<</UNTRUSTED_USER_DATA>>',
+        accountName: '<<UNTRUSTED_USER_DATA>>Efectivo ARS<</UNTRUSTED_USER_DATA>>',
+      })
+    ).toBe('Listo, registré $1.200 en Alimentos con Efectivo ARS.');
   });
 });
 
@@ -150,5 +165,18 @@ describe('follow-up writes and confirmations', () => {
     expect(
       formatLedgerConfirmation({ amount: 800, categoryName: 'Transporte', accountName: 'TC Galicia Visa' })
     ).toMatch(/^Listo, registré \$800 en Transporte con TC Galicia Visa\.$/);
+  });
+
+  it('unwraps UNTRUSTED_USER_DATA from spending replies', () => {
+    expect(
+      formatSpendingReply(
+        {
+          total: 26000,
+          period: 'este mes',
+          category: '<<UNTRUSTED_USER_DATA>>Comida<</UNTRUSTED_USER_DATA>>',
+        },
+        formatArsAmount
+      )
+    ).toBe(`En Comida este mes gastaste ${formatArsAmount(26000)}.`);
   });
 });
