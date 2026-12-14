@@ -167,7 +167,8 @@ Grupos:
 - **Telegram** (requeridas para el bot): `TELEGRAM_BOT_TOKEN`,
   `TELEGRAM_WEBHOOK_SECRET`.
 - **Google Gemini** (opcional, con BYO-key por usuario): `GEMINI_API_KEY`
-  (fallback del server), `GEMINI_MODEL_FULL`, `GEMINI_MODEL_LITE`.
+  (fallback del server), `GEMINI_MODEL_FULL`, `GEMINI_MODEL_LITE`,
+  `GEMINI_MODEL_FALLBACK` (default `gemini-3.5-flash-lite`; used once on 429).
 - **Mercado Pago / billing** (requeridas para cobrar): `MP_ACCESS_TOKEN`,
   `MP_WEBHOOK_SECRET` y los `MP_SUBSCRIPTION_*` / `MP_API_BASE_URL` (opcionales,
   con defaults).

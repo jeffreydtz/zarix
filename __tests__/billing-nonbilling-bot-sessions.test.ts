@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({ from: vi.fn(), update: vi.fn(), insert: vi.fn(), eq: vi.fn() }));
 vi.mock('@/lib/supabase/server', () => ({ createServiceClientSync: () => ({ from: mocks.from }) }));
-import { appendBotTurn, clearBotSession, getStoredTurns } from '@/lib/services/botSessions';
+import { appendBotTurn, clearBotSession, getBotSession, getStoredTurns, persistBotExchange } from '@/lib/services/botSessions';
 
 function result(value: Record<string, unknown>) {
   const query = {
@@ -54,6 +54,53 @@ describe('bot session persistence', () => {
     expect(mocks.update.mock.calls[0][0].context).toHaveLength(24);
     expect(mocks.update.mock.calls[0][0].context.at(-1)).toEqual({ role: 'model', text: 'new model' });
     expect(mocks.eq).toHaveBeenCalledWith('user_id', 'user-A');
+  });
+
+  it('stores a pending OCR draft beside history so a short reply cannot hit the LLM', async () => {
+    mocks.from
+      .mockReturnValueOnce(result({ data: { id: 'session-A', context: [] }, error: null }))
+      .mockReturnValueOnce(result({ error: null }));
+    await persistBotExchange('user-A', 111, '[Foto]', 'Ticket para create_transaction', {
+      type: 'expense',
+      amount: 27200,
+      account: 'TC Galicia Visa',
+    });
+    expect(mocks.update.mock.calls[0][0].context).toEqual({
+      turns: [
+        { role: 'user', text: '[Foto]' },
+        { role: 'model', text: 'Ticket para create_transaction' },
+      ],
+      pendingDraft: { type: 'expense', amount: 27200, account: 'TC Galicia Visa' },
+    });
+  });
+
+  it('keeps a pending draft when appending later turns without a draft update', async () => {
+    const context = {
+      turns: [{ role: 'user', text: '[Foto]' }, { role: 'model', text: 'Ticket' }],
+      pendingDraft: { type: 'expense', amount: 1 },
+    };
+    mocks.from
+      .mockReturnValueOnce(result({ data: { id: 'session-A', context }, error: null }))
+      .mockReturnValueOnce(result({ error: null }));
+    await appendBotTurn('user-A', 111, 'hola', 'respuesta');
+    expect(mocks.update.mock.calls[0][0].context.pendingDraft).toEqual({ type: 'expense', amount: 1 });
+    expect(mocks.update.mock.calls[0][0].context.turns.at(-1)).toEqual({ role: 'model', text: 'respuesta' });
+  });
+
+  it('reads pending drafts from object-shaped session context', async () => {
+    mocks.from.mockReturnValueOnce(result({
+      data: {
+        context: {
+          turns: [{ role: 'user', text: 'hola' }],
+          pendingDraft: { type: 'expense', amount: 10, account: 'Visa' },
+        },
+      },
+      error: null,
+    }));
+    await expect(getBotSession('user-A', 111)).resolves.toEqual({
+      turns: [{ role: 'user', text: 'hola' }],
+      pendingDraft: { type: 'expense', amount: 10, account: 'Visa' },
+    });
   });
 
   it('does not report a reset successful after a read failure', async () => {

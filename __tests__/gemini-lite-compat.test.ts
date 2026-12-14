@@ -3,6 +3,8 @@ import {
   GeminiClient,
   RECEIPT_RESPONSE_SCHEMA,
   buildGeminiGenerateConfig,
+  geminiQuotaUserReply,
+  inspectGeminiQuota,
   isGeminiTimeoutError,
   summarizeGeminiError,
 } from '@/lib/ai/gemini';
@@ -151,6 +153,55 @@ describe('summarizeGeminiError', () => {
   });
 });
 
+describe('Gemini 429 quota inspection', () => {
+  const dayPayload = JSON.stringify({
+    error: {
+      code: 429,
+      status: 'RESOURCE_EXHAUSTED',
+      details: [{
+        '@type': 'type.googleapis.com/google.rpc.QuotaFailure',
+        violations: [{
+          quotaMetric: 'generativelanguage.googleapis.com/generate_content_free_tier_requests',
+          quotaId: 'GenerateRequestsPerDayPerProjectPerModel-FreeTier',
+          quotaDimensions: { location: 'global', model: 'gemini-2.5-flash-lite' },
+          quotaValue: '20',
+        }],
+      }],
+    },
+  });
+  const minutePayload = JSON.stringify({
+    error: {
+      code: 429,
+      status: 'RESOURCE_EXHAUSTED',
+      details: [{
+        '@type': 'type.googleapis.com/google.rpc.QuotaFailure',
+        violations: [{
+          quotaMetric: 'generativelanguage.googleapis.com/generate_content_free_tier_requests',
+          quotaId: 'GenerateRequestsPerMinutePerProjectPerModel-FreeTier',
+          quotaDimensions: { location: 'global', model: 'gemini-2.5-flash-lite' },
+          quotaValue: '10',
+        }],
+      }],
+    },
+  });
+
+  it('reads PerDay vs PerMinute quotaId from the 429 body', () => {
+    const day = inspectGeminiQuota(Object.assign(new Error(dayPayload), { status: 429 }));
+    expect(day).toMatchObject({
+      window: 'day',
+      quotaId: 'GenerateRequestsPerDayPerProjectPerModel-FreeTier',
+      model: 'gemini-2.5-flash-lite',
+      quotaValue: '20',
+    });
+    expect(geminiQuotaUserReply(Object.assign(new Error(dayPayload), { status: 429 }))).toMatch(/por hoy/);
+
+    const minute = inspectGeminiQuota(Object.assign(new Error(minutePayload), { status: 429 }));
+    expect(minute.window).toBe('minute');
+    expect(minute.quotaId).toBe('GenerateRequestsPerMinutePerProjectPerModel-FreeTier');
+    expect(geminiQuotaUserReply(Object.assign(new Error(minutePayload), { status: 429 }))).toMatch(/este minuto/);
+  });
+});
+
 describe('GeminiClient tool loop on @google/genai', () => {
   beforeEach(() => {
     vi.stubEnv('GEMINI_MODEL_FULL', 'gemini-3.5-flash-lite');
@@ -186,6 +237,37 @@ describe('GeminiClient tool loop on @google/genai', () => {
     expect(second).toContain('sig-lite-1');
     expect(second).toContain('call-1');
     expect(second).toMatch(/functionResponse|function_response/);
+  });
+
+  it('photo or voice chatWithImage makes exactly one generateContent call', async () => {
+    vi.mocked(fetch).mockResolvedValue(sdkResponse([{ text: 'ok' }]));
+    const text = await new GeminiClient('isolated-test-key').chatWithImage(
+      'ticket',
+      'ZmFrZQ==',
+      'image/jpeg',
+      { json: false }
+    );
+    expect(text).toBe('ok');
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('falls back once to GEMINI_MODEL_FALLBACK after a 429', async () => {
+    vi.stubEnv('GEMINI_MODEL_LITE', 'gemini-2.5-flash-lite');
+    vi.stubEnv('GEMINI_MODEL_FALLBACK', 'gemini-3.5-flash-lite');
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ error: { message: 'RESOURCE_EXHAUSTED', status: 'RESOURCE_EXHAUSTED', code: 429 } }), {
+          status: 429,
+          headers: { 'content-type': 'application/json' },
+        })
+      )
+      .mockResolvedValueOnce(sdkResponse([{ text: 'ok' }]));
+
+    const text = await new GeminiClient('isolated-test-key').chat('hola', { json: false, tier: 'lite' });
+    expect(text).toBe('ok');
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(String(vi.mocked(fetch).mock.calls[0][0])).toContain('gemini-2.5-flash-lite');
+    expect(String(vi.mocked(fetch).mock.calls[1][0])).toContain('gemini-3.5-flash-lite');
   });
 
   it('retries generateContent once on HTTP 429', async () => {

@@ -315,6 +315,96 @@ describe('AI financial write outcomes', () => {
     });
     await expect(processInternalAiChatMessage(input)).rejects.toBeInstanceOf(AmbiguousPlanWorkError);
   });
+  it('saves a pending OCR draft on sí without Gemini, even with three Galicia accounts', async () => {
+    mocks.tool.mockResolvedValue({
+      response: { success: true },
+      executed: [{
+        summary: 'SUPERMERCADO LA GALLEGA',
+        currency: 'ARS',
+        amount: 27200,
+        accountName: 'TC Galicia Visa',
+        categoryName: 'Super',
+      }],
+    });
+    const result = await processInternalAiChatMessage({
+      ...input,
+      message: 'sí',
+      pendingDraft: {
+        type: 'expense',
+        amount: 27200,
+        currency: 'ARS',
+        account: 'TC Galicia Visa',
+        category: 'Super',
+        description: 'SUPERMERCADO LA GALLEGA',
+      },
+      financialContext: {
+        accounts: [
+          { name: 'Galicia', type: 'bank', is_active: true, currency: 'ARS' },
+          { name: 'TC Galicia Visa', type: 'credit_card', is_active: true, currency: 'ARS' },
+          { name: 'TC Galicia Mastercard', type: 'credit_card', is_active: true, currency: 'ARS' },
+        ],
+      } as any,
+    });
+    expect(mocks.chat).not.toHaveBeenCalled();
+    expect(mocks.tool).toHaveBeenCalledWith(
+      'create_transaction',
+      expect.objectContaining({ amount: 27200, account: 'TC Galicia Visa', category: 'Super' }),
+      expect.any(Object)
+    );
+    expect(result.mode).toBe('executed');
+    expect(result.pending_draft).toBeNull();
+  });
+  it('resolves a pending-draft account name without Gemini', async () => {
+    mocks.tool.mockResolvedValue({
+      response: { success: true },
+      executed: [{ summary: 'ticket', currency: 'ARS', amount: 27200, accountName: 'TC Galicia Visa' }],
+    });
+    const result = await processInternalAiChatMessage({
+      ...input,
+      message: 'TC Galicia Visa',
+      pendingDraft: {
+        type: 'expense',
+        amount: 27200,
+        currency: 'ARS',
+        category: 'Super',
+        description: 'SUPERMERCADO LA GALLEGA',
+        accountChoices: ['Galicia', 'TC Galicia Visa', 'TC Galicia Mastercard'],
+      },
+      financialContext: {
+        accounts: [
+          { name: 'Galicia', type: 'bank', is_active: true, currency: 'ARS' },
+          { name: 'TC Galicia Visa', type: 'credit_card', is_active: true, currency: 'ARS' },
+          { name: 'TC Galicia Mastercard', type: 'credit_card', is_active: true, currency: 'ARS' },
+        ],
+      } as any,
+    });
+    expect(mocks.chat).not.toHaveBeenCalled();
+    expect(mocks.tool).toHaveBeenCalledWith(
+      'create_transaction',
+      expect.objectContaining({ amount: 27200, account: 'TC Galicia Visa' }),
+      expect.any(Object)
+    );
+    expect(result.pending_draft).toBeNull();
+  });
+  it('skips Gemini after voice transcription when skipGemini is set', async () => {
+    mocks.tool.mockResolvedValue({
+      response: { success: true },
+      executed: [{ summary: 'verdulería', currency: 'ARS', amount: 1200, accountName: 'Efectivo ARS', categoryName: 'Comida' }],
+    });
+    const result = await processInternalAiChatMessage({
+      ...input,
+      skipGemini: true,
+      message: 'voice:opaque-id',
+      prepareMessage: async () => 'gasté 1200 en la verdulería',
+      financialContext: {
+        accounts: [{ name: 'Efectivo ARS', type: 'cash', is_active: true, currency: 'ARS' }],
+        categories: [{ id: 'c1', name: 'Comida', type: 'expense', parent_id: null }],
+      } as any,
+    });
+    expect(mocks.chat).not.toHaveBeenCalled();
+    expect(mocks.tool).toHaveBeenCalledOnce();
+    expect(result.mode).toBe('executed');
+  });
   it('voice preparation and chat share one quota reservation', async () => {
     mocks.chat.mockResolvedValue({ text: 'fixture answer', toolsUsed: [] });
     const prepare = vi.fn(async () => 'transcribed fixture');

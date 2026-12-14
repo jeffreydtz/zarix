@@ -25,6 +25,8 @@ export interface InternalAiChatSuccessResponse {
   executed?: ExecutedTransactionSummary[];
   raw_response?: string;
   pending_confirm?: { preview: string };
+  /** Structured OCR/ask draft. Null clears it so a later "sí" cannot replay it. */
+  pending_draft?: Record<string, unknown> | null;
 }
 
 export interface InternalAiChatErrorResponse {

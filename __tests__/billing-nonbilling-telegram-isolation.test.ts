@@ -57,7 +57,12 @@ vi.mock('@/lib/ai/gemini', async (importOriginal) => {
 });
 vi.mock('@/lib/ai/prompts', () => ({ sanitizeForPrompt: (s: string) => s }));
 vi.mock('@/lib/services/botSessions', () => ({
-  appendBotTurn: mocks.append, clearBotSession: vi.fn(), getStoredTurns: async () => [], storedTurnsToGeminiHistory: () => [],
+  appendBotTurn: mocks.append,
+  persistBotExchange: mocks.append,
+  clearBotSession: vi.fn(),
+  getStoredTurns: async () => [],
+  getBotSession: async () => ({ turns: [], pendingDraft: null }),
+  storedTurnsToGeminiHistory: () => [],
 }));
 vi.mock('@/lib/services/subscriptions', () => ({ subscriptionsService: {
   hasOrchestratorAccess: (user: { status?: string; plan_tier?: string }) => user.status === 'ACTIVE' && user.plan_tier === 'premium',

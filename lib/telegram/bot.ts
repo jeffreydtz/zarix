@@ -9,7 +9,7 @@ import { withFinancialRequestContext } from '@/lib/financial-request-context';
 import {
   getGeminiForUser,
   GeminiMissingKeyError,
-  GEMINI_QUOTA_USER_REPLY,
+  geminiQuotaUserReply,
   GEMINI_TIMEOUT_USER_REPLY,
   RECEIPT_RESPONSE_SCHEMA,
   isGeminiQuotaError,
@@ -25,9 +25,9 @@ import { USER_CLIENT_SAFE_COLUMNS } from '@/lib/constants/user-columns';
 import { sanitizeForPrompt, type FinancialContext } from '@/lib/ai/prompts';
 import type { User } from '@/types/database';
 import {
-  appendBotTurn,
   clearBotSession,
-  getStoredTurns,
+  getBotSession,
+  persistBotExchange,
   storedTurnsToGeminiHistory,
 } from '@/lib/services/botSessions';
 import { subscriptionsService } from '@/lib/services/subscriptions';
@@ -579,8 +579,23 @@ Si no es un ticket/factura o no podés extraer información:
       ` description="${description}"` +
       (transactionDate ? ` transactionDate=${transactionDate}` : '') +
       `. Si dice sí, llamá create_transaction con esos campos (amount numérico, type=expense). No uses confirm ni pendingId.`;
+    const pendingDraft: Record<string, unknown> = {
+      type: 'expense',
+      amount,
+      currency,
+      description,
+    };
+    if (suggestedAccount) pendingDraft.account = suggestedAccount;
+    if (category) pendingDraft.category = category;
+    if (transactionDate) pendingDraft.transactionDate = transactionDate;
     try {
-      await appendBotTurn(user.id, ctx.chat.id, '[Foto de un ticket de compra]', memoryTurn);
+      await persistBotExchange(
+        user.id,
+        ctx.chat.id,
+        '[Foto de un ticket de compra]',
+        memoryTurn,
+        pendingDraft
+      );
     } catch {
       console.error('[telegram] receipt proposal persistence failed');
       return ctx.reply('No pude guardar los datos del ticket para confirmarlos. Todavía no registré el gasto. Mandame de nuevo la foto o escribime los datos completos.');
@@ -594,7 +609,7 @@ Si no es un ticket/factura o no podés extraer información:
     if (error instanceof GeminiMissingKeyError) {
       return ctx.reply(GEMINI_SETUP_MSG);
     }
-    if (isGeminiQuotaError(error)) return ctx.reply(GEMINI_QUOTA_USER_REPLY);
+    if (isGeminiQuotaError(error)) return ctx.reply(geminiQuotaUserReply(error));
     if (isGeminiTimeoutError(error)) return ctx.reply(GEMINI_TIMEOUT_USER_REPLY);
     return ctx.reply('Hubo un error procesando la imagen. ¿Podés intentar con otra foto o escribirme el gasto?');
   }
@@ -718,9 +733,10 @@ bot.on(message('voice'), async (ctx) => {
     };
 
     const financialContext = await getFinancialContext(user.id);
-    const storedTurns = await getStoredTurns(user.id, ctx.chat.id);
-    const history = toInternalHistoryItems(storedTurnsToGeminiHistory(storedTurns));
+    const session = await getBotSession(user.id, ctx.chat.id);
+    const history = toInternalHistoryItems(storedTurnsToGeminiHistory(session.turns));
     let rawResponse = '';
+    let pendingDraft: Record<string, unknown> | null = session.pendingDraft;
     try {
       const result = await processInternalAiChatMessage({
         userId: user.id,
@@ -730,14 +746,17 @@ bot.on(message('voice'), async (ctx) => {
         prepareMessage,
         allowLegacyWriteFallback: true,
         history,
+        pendingDraft: session.pendingDraft,
+        skipGemini: true,
         financialContext,
         source: 'telegram',
       });
       rawResponse = result.raw_response || '';
+      pendingDraft = result.pending_draft ?? null;
       return ctx.reply(result.assistant_message);
     } finally {
       if (rawResponse) {
-        await appendBotTurn(user.id, ctx.chat.id, transcribed, rawResponse).catch(async () => {
+        await persistBotExchange(user.id, ctx.chat.id, transcribed, rawResponse, pendingDraft).catch(async () => {
           console.error('[telegram] appendBotTurn failed');
           await ctx.reply('No pude guardar el contexto de esta conversación. Para el próximo mensaje, escribime los datos completos.').catch(() => {});
         });
@@ -749,7 +768,7 @@ bot.on(message('voice'), async (ctx) => {
     if (error instanceof GeminiMissingKeyError) {
       return ctx.reply(GEMINI_SETUP_MSG);
     }
-    if (isGeminiQuotaError(error)) return ctx.reply(GEMINI_QUOTA_USER_REPLY);
+    if (isGeminiQuotaError(error)) return ctx.reply(geminiQuotaUserReply(error));
     if (isGeminiTimeoutError(error)) return ctx.reply(GEMINI_TIMEOUT_USER_REPLY);
     return ctx.reply('No pude procesar el audio. ¿Podés escribirme el gasto?');
   }
@@ -812,9 +831,10 @@ bot.on(message('text'), async (ctx) => {
       throw e;
     }
 
-    const storedTurns = await getStoredTurns(user.id, ctx.chat.id);
-    const history = toInternalHistoryItems(storedTurnsToGeminiHistory(storedTurns));
+    const session = await getBotSession(user.id, ctx.chat.id);
+    const history = toInternalHistoryItems(storedTurnsToGeminiHistory(session.turns));
     let rawResponse = '';
+    let pendingDraft: Record<string, unknown> | null = session.pendingDraft;
     try {
       const result = await processInternalAiChatMessage({
         userId: user.id,
@@ -822,15 +842,17 @@ bot.on(message('text'), async (ctx) => {
         eventFingerprint: JSON.stringify({ botId: ctx.botInfo.id, updateId: ctx.update.update_id, message: ctx.message }),
         message: userMessage,
         history,
+        pendingDraft: session.pendingDraft,
         financialContext,
         allowLegacyWriteFallback: true,
         source: 'telegram',
       });
       rawResponse = result.raw_response || '';
+      pendingDraft = result.pending_draft ?? null;
       return ctx.reply(result.assistant_message);
     } finally {
       if (rawResponse) {
-        await appendBotTurn(user.id, ctx.chat.id, userMessage, rawResponse).catch(async () => {
+        await persistBotExchange(user.id, ctx.chat.id, userMessage, rawResponse, pendingDraft).catch(async () => {
           console.error('[telegram] appendBotTurn failed');
           await ctx.reply('No pude guardar el contexto de esta conversación. Para el próximo mensaje, escribime los datos completos.').catch(() => {});
         });
@@ -843,7 +865,7 @@ bot.on(message('text'), async (ctx) => {
     if (error instanceof GeminiMissingKeyError) {
       return ctx.reply(GEMINI_SETUP_MSG);
     }
-    if (isGeminiQuotaError(error)) return ctx.reply(GEMINI_QUOTA_USER_REPLY);
+    if (isGeminiQuotaError(error)) return ctx.reply(geminiQuotaUserReply(error));
     if (isGeminiTimeoutError(error)) return ctx.reply(GEMINI_TIMEOUT_USER_REPLY);
 
     return ctx.reply('Hubo un error procesando tu mensaje. ¿Podés reformularlo? Por ejemplo: "gasté 500 en almacén"');

@@ -61,6 +61,25 @@ export function foldKey(value: string): string {
     .trim();
 }
 
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/**
+ * Keyword match on a folded haystack using word boundaries so "gas" does not
+ * hit inside "gastos". Stems longer than 3 chars still match at a word start
+ * (verdulería, supermercado).
+ */
+export function foldedHasKeyword(folded: string, key: string): boolean {
+  const needle = foldKey(key);
+  if (!folded || !needle) return false;
+  const escaped = escapeRegExp(needle);
+  if (needle.includes(' ') || needle.length <= 3) {
+    return new RegExp(`(?:^|\\s)${escaped}(?:$|\\s)`).test(folded);
+  }
+  return new RegExp(`(?:^|\\s)${escaped}`).test(folded);
+}
+
 /** "con la visa." / "con mp" / "con Mercado Pago" at the end of an utterance. */
 export function extractAccountMention(text: string): string | null {
   const cleaned = String(text || '')
@@ -144,12 +163,12 @@ export function inferExpenseCategory(
 
   const direct = expense.find((c) => {
     const name = foldKey(c.name);
-    return name && (folded.includes(name) || name.includes(folded));
+    return name && (foldedHasKeyword(folded, name) || foldedHasKeyword(name, folded));
   });
   if (direct) return direct.name;
 
   for (const hint of CATEGORY_HINTS) {
-    if (!hint.keys.some((key) => folded.includes(key))) continue;
+    if (!hint.keys.some((key) => foldedHasKeyword(folded, key))) continue;
     for (const prefer of hint.prefer) {
       const want = foldKey(prefer);
       const match = expense.find((c) => {
