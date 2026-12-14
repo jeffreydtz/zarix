@@ -60,6 +60,12 @@ describe('internal history markers', () => {
         accountName: '<<UNTRUSTED_USER_DATA>>Efectivo ARS<</UNTRUSTED_USER_DATA>>',
       })
     ).toBe('Listo, registré $1.200 en Alimentos con Efectivo ARS.');
+    expect(formatLedgerConfirmation({ amount: 500, accountName: 'Efectivo ARS' })).toBe(
+      'Listo, registré $500 con Efectivo ARS.'
+    );
+    expect(formatLedgerConfirmation({ amount: 500, categoryName: 'Comida', accountName: 'Efectivo ARS' })).toBe(
+      'Listo, registré $500 en Comida con Efectivo ARS.'
+    );
   });
 });
 
