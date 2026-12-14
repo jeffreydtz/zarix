@@ -1,6 +1,18 @@
 import { looksLikeLedgerQuery, READ_TOOL_NAMES } from '@/lib/ai/chat-guardrails';
+import {
+  askAccountQuestion,
+  extractAccountMention,
+  inferExpenseCategory,
+  resolveAccountMention,
+  type FastPathAccount,
+  type FastPathCategory,
+} from '@/lib/ai/fast-path';
 import { coerceToolAmount, normalizeRegistryToolArgs, parseTicketProposal } from '@/lib/ai/registry/normalize-args';
 import { stripUntrustedWrappers } from '@/lib/ai/registry/mask';
+
+export type FastPathWriteResult =
+  | { kind: 'write'; args: Record<string, unknown> }
+  | { kind: 'ask_account'; message: string };
 
 export type ChatToolIntent = 'write' | 'query' | 'none';
 
@@ -65,8 +77,8 @@ export function parseExpenseUtterance(text: string): Record<string, unknown> | n
   const amount = coerceToolAmount(amountMatch[1]);
   if (typeof amount !== 'number' || amount <= 0) return null;
   const out: Record<string, unknown> = { type: 'expense', amount };
-  const con = raw.match(/\bcon\s+(?:la\s+|el\s+)?([^,?.]+)$/i);
-  if (con?.[1]) out.account = con[1].trim();
+  const mention = extractAccountMention(raw);
+  if (mention) out.account = mention;
   const en = raw.match(/\b(?:en|de)\s+(.+?)(?:\s+con\s+|$)/i);
   if (en?.[1]) {
     out.description = en[1]
@@ -149,8 +161,19 @@ function lastUserExpense(
 export function completeFollowUpWriteArgs(
   message: string,
   history: Array<{ role?: string; text?: string }> | undefined,
-  accounts: Array<{ name: string }> | undefined
+  accounts: FastPathAccount[] | undefined,
+  categories?: FastPathCategory[]
 ): Record<string, unknown> | null {
+  const resolved = resolveFastPathWrite(message, history, accounts, categories);
+  return resolved?.kind === 'write' ? resolved.args : null;
+}
+
+export function resolveFastPathWrite(
+  message: string,
+  history: Array<{ role?: string; text?: string }> | undefined,
+  accounts: FastPathAccount[] | undefined,
+  categories?: FastPathCategory[]
+): FastPathWriteResult | null {
   const listed = resolveListedAccount(message, accounts);
   let lastModelText = '';
   if (history?.length) {
@@ -172,10 +195,31 @@ export function completeFollowUpWriteArgs(
     base = fromCurrent || fromHistory;
   }
   if (!base || base.amount == null) return null;
-  if (listed) base.account = listed;
-  else if (fromCurrent?.account) base.account = fromCurrent.account;
+
+  if (listed) {
+    base.account = listed;
+  } else {
+    const mention =
+      extractAccountMention(message) || (typeof base.account === 'string' ? base.account : null);
+    if (mention) {
+      const resolved = resolveAccountMention(mention, accounts);
+      if (resolved.kind === 'ambiguous') {
+        return { kind: 'ask_account', message: askAccountQuestion(resolved.names) };
+      }
+      if (resolved.kind === 'unique') base.account = resolved.name;
+      else base.account = mention;
+    } else {
+      delete base.account;
+    }
+  }
+
+  if (!base.category) {
+    const haystack = [String(base.description || ''), message].filter(Boolean).join(' ');
+    const inferred = inferExpenseCategory(haystack, categories);
+    if (inferred) base.category = inferred;
+  }
   if (!base.type) base.type = 'expense';
-  return normalizeRegistryToolArgs('create_transaction', base);
+  return { kind: 'write', args: normalizeRegistryToolArgs('create_transaction', base) };
 }
 
 export function parseSpendingQuery(message: string): { category?: string; period?: string } {

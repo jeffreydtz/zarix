@@ -128,9 +128,13 @@ export async function executeBotTransaction(
   }
 
   if (!accountId) {
-    const defaultAccount = financialContext.accounts.find(
-      (a) => a.currency === txCurrency && a.type !== 'credit_card'
+    const sameCurrency = financialContext.accounts.filter(
+      (a) => a.is_active !== false && a.currency === txCurrency
     );
+    const defaultAccount =
+      sameCurrency.find((a) => a.type === 'cash') ||
+      sameCurrency.find((a) => a.type !== 'credit_card') ||
+      sameCurrency[0];
     if (!defaultAccount) {
       return {
         kind: 'abort',
@@ -143,15 +147,20 @@ export async function executeBotTransaction(
   }
 
   let categoryId: string | undefined;
+  let categoryName = txData.category;
   if (txData.categoryId) {
     const byId = financialContext.categories.find((c) => c.id === txData.categoryId);
-    if (byId) categoryId = byId.id;
+    if (byId) {
+      categoryId = byId.id;
+      categoryName = byId.name;
+    }
   } else if (txData.category) {
     const category = financialContext.categories.find(
       (c) => c.name.toLowerCase() === txData.category!.toLowerCase()
     );
     if (category) {
       categoryId = category.id;
+      categoryName = category.name;
     }
   }
 
@@ -230,7 +239,7 @@ export async function executeBotTransaction(
         amount: persistedAmount,
         currency: persistedCurrency,
         accountName,
-        categoryName: txData.category,
+        categoryName,
       },
     };
   };

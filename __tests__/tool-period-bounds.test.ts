@@ -56,4 +56,40 @@ describe('Córdoba tool period bounds', () => {
     );
     expect(result.response.total).toBe(10);
   });
+
+  it('this_month is the Córdoba civil month through today', () => {
+    const period = resolveToolPeriod('this_month', '2026-12-14');
+    expect(period.startYmd).toBe('2026-12-01');
+    expect(period.endYmd).toBe('2026-12-14');
+    expect(period.startIso).toBe(ymdToQueryStartIso('2026-12-01'));
+    expect(period.exclusiveEndIso).toBe(ymdToQueryExclusiveEndIso('2026-12-14'));
+  });
+
+  it('get_spending sums a parent category and its subcategories', async () => {
+    mocks.breakdown.mockResolvedValue([
+      { name: 'Comida', amount: 26000, count: 2, icon: '🍔', percent: 80, color: '#000' },
+      { name: 'Verdulería', amount: 1200, count: 1, icon: '🥬', percent: 20, color: '#111' },
+      { name: 'Transporte', amount: 800, count: 1, icon: '🚗', percent: 0, color: '#222' },
+    ]);
+    const result = await executeRegistryTool(
+      'get_spending',
+      { period: 'this_month', category: 'comida' },
+      {
+        userId: '11111111-1111-4111-8111-111111111111',
+        financialContext: {
+          user: { default_currency: 'ARS' },
+          accounts: [],
+          categories: [
+            { id: 'cat-comida', name: 'Comida', type: 'expense', parent_id: null },
+            { id: 'cat-verdu', name: 'Verdulería', type: 'expense', parent_id: 'cat-comida' },
+            { id: 'cat-trans', name: 'Transporte', type: 'expense', parent_id: null },
+          ],
+        } as never,
+        source: 'web',
+      }
+    );
+    expect(result.response.total).toBe(27200);
+    expect(result.response.count).toBe(3);
+    expect(result.response.found).toBe(true);
+  });
 });
