@@ -51,7 +51,12 @@ vi.mock('@/lib/ai/gemini', async (importOriginal) => {
 });
 vi.mock('@/lib/ai/prompts', () => ({ sanitizeForPrompt: (value: string) => value }));
 vi.mock('@/lib/services/botSessions', () => ({
-  appendBotTurn: mocks.append, clearBotSession: vi.fn(), getStoredTurns: async () => [], storedTurnsToGeminiHistory: () => [],
+  appendBotTurn: mocks.append,
+  persistBotExchange: mocks.append,
+  clearBotSession: vi.fn(),
+  getStoredTurns: async () => [],
+  getBotSession: async () => ({ turns: [], pendingDraft: null }),
+  storedTurnsToGeminiHistory: () => [],
 }));
 vi.mock('@/lib/services/subscriptions', () => ({
   subscriptionsService: {

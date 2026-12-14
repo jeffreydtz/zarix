@@ -1,11 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import {
   extractAccountMention,
+  foldedHasKeyword,
   inferExpenseCategory,
   resolveAccountMention,
   categorySubtreeNames,
 } from '@/lib/ai/fast-path';
-import { completeFollowUpWriteArgs, resolveFastPathWrite } from '@/lib/ai/follow-up-write';
+import {
+  completeFollowUpWriteArgs,
+  resolveFastPathWrite,
+  resolvePendingDraftWrite,
+} from '@/lib/ai/follow-up-write';
 
 const accounts = [
   { name: 'Efectivo ARS', type: 'cash', is_active: true, currency: 'ARS' },
@@ -67,6 +72,14 @@ describe('fast-path category inference', () => {
   it('lists a parent category plus its subcategories', () => {
     expect(categorySubtreeNames('comida', categories).sort()).toEqual(['Comida', 'Verdulería'].sort());
   });
+
+  it('does not treat "gas" as a substring of "gastos"', () => {
+    const withServicios = [...categories, { id: 'cat-serv', name: 'Servicios', type: 'expense', parent_id: null }];
+    expect(foldedHasKeyword('gastos', 'gas')).toBe(false);
+    expect(foldedHasKeyword('pague el gas', 'gas')).toBe(true);
+    expect(inferExpenseCategory('gastos del mes', withServicios)).toBeNull();
+    expect(inferExpenseCategory('pagué el gas', withServicios)).toBe('Servicios');
+  });
 });
 
 describe('resolveFastPathWrite', () => {
@@ -109,6 +122,36 @@ describe('resolveFastPathWrite', () => {
     expect(result.message).toMatch(/Mastercard Galicia/);
   });
 
+  it('saves a ticket "sí" with the shown account and does not re-ask Galicia', () => {
+    const galicia = [
+      { name: 'Galicia', type: 'bank', is_active: true, currency: 'ARS' },
+      { name: 'TC Galicia Visa', type: 'credit_card', is_active: true, currency: 'ARS' },
+      { name: 'TC Galicia Mastercard', type: 'credit_card', is_active: true, currency: 'ARS' },
+    ];
+    const result = resolveFastPathWrite(
+      'sí',
+      [
+        { role: 'user', text: '[Foto de un ticket de compra]' },
+        {
+          role: 'model',
+          text:
+            'Ticket para create_transaction si el usuario confirma: type=expense amount=27200 currency=ARS account="TC Galicia Visa" category="Super" description="SUPERMERCADO LA GALLEGA"',
+        },
+      ],
+      galicia,
+      categories
+    );
+    expect(result).toMatchObject({
+      kind: 'write',
+      args: expect.objectContaining({
+        amount: 27200,
+        account: 'TC Galicia Visa',
+        category: 'Super',
+        description: 'SUPERMERCADO LA GALLEGA',
+      }),
+    });
+  });
+
   it('keeps completeFollowUpWriteArgs compatible for ordinal follow-ups', () => {
     const filled = completeFollowUpWriteArgs(
       'la primera',
@@ -125,6 +168,44 @@ describe('resolveFastPathWrite', () => {
       account: 'Efectivo ARS',
       category: 'Verdulería',
       description: 'verdulería',
+    });
+  });
+});
+
+describe('resolvePendingDraftWrite', () => {
+  const draft = {
+    type: 'expense',
+    amount: 27200,
+    currency: 'ARS',
+    account: 'TC Galicia Visa',
+    category: 'Super',
+    description: 'SUPERMERCADO LA GALLEGA',
+  };
+  const galicia = [
+    { name: 'Galicia', type: 'bank', is_active: true, currency: 'ARS' },
+    { name: 'TC Galicia Visa', type: 'credit_card', is_active: true, currency: 'ARS' },
+    { name: 'TC Galicia Mastercard', type: 'credit_card', is_active: true, currency: 'ARS' },
+  ];
+
+  it('saves sí/dale/ok exactly as shown', () => {
+    for (const message of ['sí', 'dale', 'ok']) {
+      const result = resolvePendingDraftWrite(message, draft, galicia);
+      expect(result).toMatchObject({
+        kind: 'write',
+        args: expect.objectContaining({ account: 'TC Galicia Visa', amount: 27200, category: 'Super' }),
+      });
+    }
+  });
+
+  it('resolves an account name or ordinal without Gemini', () => {
+    const pending = { ...draft, accountChoices: ['Galicia', 'TC Galicia Visa', 'TC Galicia Mastercard'] };
+    expect(resolvePendingDraftWrite('TC Galicia Visa', pending, galicia)).toMatchObject({
+      kind: 'write',
+      args: expect.objectContaining({ account: 'TC Galicia Visa', amount: 27200 }),
+    });
+    expect(resolvePendingDraftWrite('2', pending, galicia)).toMatchObject({
+      kind: 'write',
+      args: expect.objectContaining({ account: 'TC Galicia Visa' }),
     });
   });
 });

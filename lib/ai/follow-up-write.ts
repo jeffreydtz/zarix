@@ -2,6 +2,7 @@ import { looksLikeLedgerQuery, READ_TOOL_NAMES } from '@/lib/ai/chat-guardrails'
 import {
   askAccountQuestion,
   extractAccountMention,
+  foldKey,
   inferExpenseCategory,
   resolveAccountMention,
   type FastPathAccount,
@@ -12,7 +13,8 @@ import { stripUntrustedWrappers } from '@/lib/ai/registry/mask';
 
 export type FastPathWriteResult =
   | { kind: 'write'; args: Record<string, unknown> }
-  | { kind: 'ask_account'; message: string };
+  | { kind: 'ask_account'; message: string; draft: Record<string, unknown> }
+  | { kind: 'ignore' };
 
 export type ChatToolIntent = 'write' | 'query' | 'none';
 
@@ -106,6 +108,96 @@ export function looksLikeWriteFollowUp(
   return Boolean(lastUserExpense(history) || lastModelTicketProposal(history));
 }
 
+function activeAccountNames(accounts: FastPathAccount[] | undefined): string[] {
+  return (accounts || [])
+    .filter((a) => a.is_active !== false && a.name?.trim())
+    .map((a) => a.name);
+}
+
+function draftAccountChoices(draft: Record<string, unknown>): string[] {
+  const raw = draft.accountChoices;
+  if (!Array.isArray(raw)) return [];
+  return raw.filter((name): name is string => typeof name === 'string' && Boolean(name.trim()));
+}
+
+function writeDraftArgs(
+  draft: Record<string, unknown>,
+  account?: string
+): Record<string, unknown> {
+  const next = { ...draft };
+  delete next.accountChoices;
+  if (account) next.account = account;
+  if (!next.type) next.type = 'expense';
+  return normalizeRegistryToolArgs('create_transaction', next);
+}
+
+/**
+ * Confirm or pick an account for a stored OCR/ask draft. Never routes to Gemini:
+ * "sí"/"dale"/"ok" saves the draft as shown; a number or account name fills account.
+ */
+export function resolvePendingDraftWrite(
+  message: string,
+  draft: Record<string, unknown> | null | undefined,
+  accounts: FastPathAccount[] | undefined
+): FastPathWriteResult {
+  if (!draft || draft.amount == null) return { kind: 'ignore' };
+  if (looksLikeLedgerQuery(message) || looksLikeNewExpense(message)) return { kind: 'ignore' };
+
+  const trimmed = String(message || '').trim();
+  if (!trimmed) return { kind: 'ignore' };
+
+  const choices = draftAccountChoices(draft);
+  const listedPool = (choices.length ? choices : activeAccountNames(accounts)).map((name) => ({
+    name,
+  }));
+
+  if (looksLikeShortConfirm(trimmed)) {
+    return { kind: 'write', args: writeDraftArgs(draft) };
+  }
+
+  const listed = resolveListedAccount(trimmed, listedPool);
+  if (listed) return { kind: 'write', args: writeDraftArgs(draft, listed) };
+
+  const folded = foldKey(trimmed);
+  const exact = (choices.length ? choices : activeAccountNames(accounts)).find(
+    (name) => foldKey(name) === folded
+  );
+  if (exact) return { kind: 'write', args: writeDraftArgs(draft, exact) };
+
+  const mention = extractAccountMention(trimmed) || trimmed;
+  const resolved = resolveAccountMention(mention, accounts);
+  if (resolved.kind === 'unique') {
+    return { kind: 'write', args: writeDraftArgs(draft, resolved.name) };
+  }
+  if (resolved.kind === 'ambiguous') {
+    return {
+      kind: 'ask_account',
+      message: askAccountQuestion(resolved.names),
+      draft: { ...draft, accountChoices: resolved.names },
+    };
+  }
+
+  if (trimmed.length <= 80) {
+    const shown = typeof draft.account === 'string' ? draft.account.trim() : '';
+    if (shown) {
+      return {
+        kind: 'ask_account',
+        message: `¿Lo cargo en ${shown}? Respondé sí para confirmar, o el nombre de la cuenta.`,
+        draft,
+      };
+    }
+    const names = activeAccountNames(accounts).slice(0, 5);
+    if (!names.length) return { kind: 'ignore' };
+    return {
+      kind: 'ask_account',
+      message: askAccountQuestion(names),
+      draft: { ...draft, accountChoices: names },
+    };
+  }
+
+  return { kind: 'ignore' };
+}
+
 export function inferChatToolIntent(
   message: string,
   history?: Array<{ role?: string; text?: string }>
@@ -196,15 +288,24 @@ export function resolveFastPathWrite(
   }
   if (!base || base.amount == null) return null;
 
+  const keepTicketAccount = Boolean(ticket && looksLikeShortConfirm(message) && !fromCurrent?.amount);
+
   if (listed) {
     base.account = listed;
+  } else if (keepTicketAccount) {
+    // OCR "sí" must keep the account shown in the summary. Re-resolving
+    // "TC Galicia Visa" against a "Galicia" bank account is what re-asked.
   } else {
     const mention =
       extractAccountMention(message) || (typeof base.account === 'string' ? base.account : null);
     if (mention) {
       const resolved = resolveAccountMention(mention, accounts);
       if (resolved.kind === 'ambiguous') {
-        return { kind: 'ask_account', message: askAccountQuestion(resolved.names) };
+        return {
+          kind: 'ask_account',
+          message: askAccountQuestion(resolved.names),
+          draft: { ...base, accountChoices: resolved.names },
+        };
       }
       if (resolved.kind === 'unique') base.account = resolved.name;
       else base.account = mention;

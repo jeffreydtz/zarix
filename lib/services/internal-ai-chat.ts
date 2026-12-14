@@ -22,6 +22,7 @@ import {
   parseSpendingQuery,
   resolveFastPathWrite,
   resolveListedAccount,
+  resolvePendingDraftWrite,
   toolChoiceForIntent,
 } from '@/lib/ai/follow-up-write';
 import { buildBotSystemPrompt, type FinancialContext } from '@/lib/ai/prompts';
@@ -112,6 +113,9 @@ export async function processInternalAiChatMessage(input: {
   message: string;
   financialContext: FinancialContext;
   history?: InternalAiChatHistoryItem[];
+  pendingDraft?: Record<string, unknown> | null;
+  /** Voice: transcription already used the one allowed model call. */
+  skipGemini?: boolean;
   allowLegacyWriteFallback?: boolean;
   source?: 'web' | 'telegram' | 'wallet' | 'api' | 'mcp' | 'email' | 'statement';
 }): Promise<InternalAiChatSuccessResponse> {
@@ -125,8 +129,13 @@ export async function processInternalAiChatMessage(input: {
     try {
       const messageText = input.prepareMessage ? await input.prepareMessage() : input.message;
       const systemPrompt = buildBotSystemPrompt(input.financialContext);
-      const intent = inferChatToolIntent(messageText, input.history);
       const listedAccounts = (input.financialContext.accounts || []).filter((a) => a.is_active !== false);
+      const pendingResolved = resolvePendingDraftWrite(
+        messageText,
+        input.pendingDraft,
+        listedAccounts
+      );
+      const intent = inferChatToolIntent(messageText, input.history);
       // Siempre 'full' (gemini-2.5-flash): el modelo lite es poco confiable para
       // function-calling y deja de llamar create_transaction (movimiento "responde
       // bien pero no impacta"). El costo extra es despreciable para este volumen.
@@ -188,8 +197,22 @@ export async function processInternalAiChatMessage(input: {
       let text = '';
       const toolsUsed: string[] = [];
       let modelToolNames: string[] = [];
+      let leftoverPending: Record<string, unknown> | null = null;
+      if (pendingResolved.kind === 'ask_account') {
+        const message = stripUntrustedWrappers(pendingResolved.message);
+        return {
+          mode: 'chat',
+          assistant_message: message,
+          raw_response: message,
+          pending_draft: pendingResolved.draft,
+        };
+      }
+      if (pendingResolved.kind === 'write' && typeof pendingResolved.args.amount === 'number') {
+        await runTool('create_transaction', pendingResolved.args);
+        if (!toolsUsed.includes('create_transaction')) toolsUsed.push('create_transaction');
+      }
       const filledWrite =
-        intent === 'write'
+        pendingResolved.kind === 'ignore' && intent === 'write'
           ? resolveFastPathWrite(
               messageText,
               input.history,
@@ -203,15 +226,24 @@ export async function processInternalAiChatMessage(input: {
           mode: 'chat',
           assistant_message: message,
           raw_response: message,
+          pending_draft: filledWrite.draft,
         };
       }
-      if (intent === 'query') {
+      if (pendingResolved.kind === 'write') {
+        leftoverPending = null;
+      } else if (intent === 'query') {
+        leftoverPending = null;
         const query = parseSpendingQuery(messageText);
         await runTool('get_spending', query);
         if (!toolsUsed.includes('get_spending')) toolsUsed.push('get_spending');
       } else if (filledWrite?.kind === 'write' && typeof filledWrite.args.amount === 'number') {
+        leftoverPending = null;
         await runTool('create_transaction', filledWrite.args);
         if (!toolsUsed.includes('create_transaction')) toolsUsed.push('create_transaction');
+      } else if (input.skipGemini) {
+        leftoverPending = input.pendingDraft ?? null;
+        text =
+          'No pude armar el movimiento con eso. Escribime el gasto (monto y cuenta).';
       } else {
         const gemini = await getGeminiForUser(input.userId);
         try {
@@ -321,6 +353,7 @@ export async function processInternalAiChatMessage(input: {
         executed: executed.length ? executed : undefined,
         pending_confirm: pendingConfirm,
         raw_response: message,
+        pending_draft: didWrite || intent === 'query' ? null : leftoverPending,
       };
     } catch (error) {
       if (executed.length > 0) {
@@ -330,6 +363,7 @@ export async function processInternalAiChatMessage(input: {
           assistant_message: message,
           executed,
           raw_response: message,
+          pending_draft: null,
         };
       }
       if (writeAttempted) throw new AmbiguousPlanWorkError(error);

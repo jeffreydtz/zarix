@@ -20,6 +20,17 @@ function fullModelName(): string {
   return process.env.GEMINI_MODEL_FULL || 'gemini-2.5-flash';
 }
 
+/**
+ * One-shot 429 fallback. Default is gemini-3.5-flash-lite (separate free-tier
+ * quota). gemini-2.0-flash / gemini-2.0-flash-lite were shut down in 2026.
+ * Empty string disables fallback.
+ */
+export function fallbackModelName(): string {
+  const raw = process.env.GEMINI_MODEL_FALLBACK;
+  if (raw === '') return '';
+  return (raw ?? 'gemini-3.5-flash-lite').trim();
+}
+
 export type GeminiTier = 'lite' | 'full';
 
 /** History turns we persist and replay. Text-only; thought signatures live only inside a tool round. */
@@ -219,6 +230,92 @@ export function isGeminiQuotaError(error: unknown): boolean {
   return summary.status === 429 || /RESOURCE_EXHAUSTED/i.test(summary.message);
 }
 
+export type GeminiQuotaWindow = 'day' | 'minute' | 'unknown';
+
+export type GeminiQuotaInspection = {
+  window: GeminiQuotaWindow;
+  quotaId: string | null;
+  quotaMetric: string | null;
+  quotaValue: string | null;
+  retryDelay: string | null;
+  model: string | null;
+};
+
+function collectErrorText(error: unknown, seen: Set<unknown> = new Set()): string {
+  if (error == null || seen.has(error)) return '';
+  seen.add(error);
+  if (typeof error === 'string') return error;
+  if (typeof error !== 'object') return String(error);
+  const err = error as Record<string, unknown>;
+  const chunks: string[] = [];
+  if (typeof err.message === 'string') chunks.push(err.message);
+  if (typeof err.statusMessage === 'string') chunks.push(err.statusMessage);
+  if (typeof err.status === 'string') chunks.push(err.status);
+  if (err.error != null) chunks.push(collectErrorText(err.error, seen));
+  if (err.cause != null) chunks.push(collectErrorText(err.cause, seen));
+  if (Array.isArray(err.details)) {
+    try {
+      chunks.push(JSON.stringify(err.details));
+    } catch {
+      /* ignore */
+    }
+  }
+  if (Array.isArray(err.violations)) {
+    try {
+      chunks.push(JSON.stringify(err.violations));
+    } catch {
+      /* ignore */
+    }
+  }
+  return chunks.join('\n');
+}
+
+/** Read quotaId / violations from a Gemini 429 so we can tell RPD vs RPM. */
+export function inspectGeminiQuota(error: unknown): GeminiQuotaInspection {
+  const text = collectErrorText(error);
+  const quotaId =
+    text.match(/"quotaId"\s*:\s*"([^"]+)"/i)?.[1] ||
+    text.match(/\bquotaId[=:]\s*([A-Za-z0-9_-]+)/i)?.[1] ||
+    null;
+  const quotaMetric = text.match(/"quotaMetric"\s*:\s*"([^"]+)"/i)?.[1] || null;
+  const quotaValue = text.match(/"quotaValue"\s*:\s*"([^"]+)"/i)?.[1] || null;
+  const retryDelay = text.match(/"retryDelay"\s*:\s*"([^"]+)"/i)?.[1] || null;
+  const tagged =
+    error && typeof error === 'object' && typeof (error as { model?: unknown }).model === 'string'
+      ? (error as { model: string }).model
+      : null;
+  const model = text.match(/"model"\s*:\s*"(gemini-[^"]+)"/i)?.[1] || tagged;
+  const hay = `${quotaId || ''} ${quotaMetric || ''} ${text}`;
+  let window: GeminiQuotaWindow = 'unknown';
+  if (/PerDay|RequestsPerDay|per[\s_-]*day|\bRPD\b/i.test(hay)) window = 'day';
+  else if (/PerMinute|RequestsPerMinute|per[\s_-]*minute|\bRPM\b/i.test(hay)) window = 'minute';
+  return { window, quotaId, quotaMetric, quotaValue, retryDelay, model };
+}
+
+export function logGeminiQuota(error: unknown, model: string): void {
+  if (!isGeminiQuotaError(error)) return;
+  const info = inspectGeminiQuota(error);
+  console.error('[gemini] quota exhausted', {
+    model: info.model || model,
+    window: info.window,
+    quotaId: info.quotaId,
+    quotaMetric: info.quotaMetric,
+    quotaValue: info.quotaValue,
+    retryDelay: info.retryDelay,
+  });
+}
+
+export function geminiQuotaUserReply(error?: unknown): string {
+  const window = error ? inspectGeminiQuota(error).window : 'unknown';
+  if (window === 'day') {
+    return 'Google se quedó sin cupo del modelo por hoy. Reintentá mañana.';
+  }
+  if (window === 'minute') {
+    return 'Google se quedó sin cupo del modelo en este minuto. Reintentá en un rato.';
+  }
+  return 'Google se quedó sin cupo del modelo. Reintentá más tarde (puede ser el cupo del día o de este minuto).';
+}
+
 export function isGeminiTimeoutError(error: unknown, seen: Set<unknown> = new Set()): boolean {
   if (error == null || seen.has(error)) return false;
   seen.add(error);
@@ -228,8 +325,7 @@ export function isGeminiTimeoutError(error: unknown, seen: Set<unknown> = new Se
   return isGeminiTimeoutError(errorCause(error), seen);
 }
 
-export const GEMINI_QUOTA_USER_REPLY =
-  'Google se quedó sin cupo del modelo en este minuto. Reintentá en un rato.';
+export const GEMINI_QUOTA_USER_REPLY = geminiQuotaUserReply();
 
 export const GEMINI_TIMEOUT_USER_REPLY =
   'Google tardó demasiado. Reintentá en un toque o escribime el gasto.';
@@ -341,30 +437,43 @@ export class GeminiClient {
     }
   }
 
-  private async generate(
-    model: string,
+  private async generateWithFallback(
+    primaryModel: string,
     contents: Content[],
-    config: GenerateContentConfig,
+    makeConfig: (model: string) => GenerateContentConfig,
     signal: AbortSignal
   ) {
-    const run = () =>
+    const run = (model: string) =>
       this.genAI.models.generateContent({
         model,
         contents,
-        config: { ...config, abortSignal: signal },
+        config: { ...makeConfig(model), abortSignal: signal },
       });
     try {
-      return await run();
+      return await run(primaryModel);
     } catch (error) {
-      tagErrorModel(error, model);
+      tagErrorModel(error, primaryModel);
+      logGeminiQuota(error, primaryModel);
       if (signal.aborted || !isGeminiQuotaError(error)) throw error;
+      const fallback = fallbackModelName();
+      if (fallback && fallback !== primaryModel) {
+        signal.throwIfAborted();
+        try {
+          return await run(fallback);
+        } catch (retryError) {
+          tagErrorModel(retryError, fallback);
+          logGeminiQuota(retryError, fallback);
+          throw retryError;
+        }
+      }
       const wait = quotaRetryDelayMs();
       if (wait > 0) await sleep(wait);
       signal.throwIfAborted();
       try {
-        return await run();
+        return await run(primaryModel);
       } catch (retryError) {
-        tagErrorModel(retryError, model);
+        tagErrorModel(retryError, primaryModel);
+        logGeminiQuota(retryError, primaryModel);
         throw retryError;
       }
     }
@@ -387,17 +496,18 @@ export class GeminiClient {
     ];
 
     const result = await this.withDeadline((signal) =>
-      this.generate(
+      this.generateWithFallback(
         model,
         contents,
-        buildGeminiGenerateConfig({
-          model,
-          maxTokens,
-          temperature: 0.7,
-          json,
-          responseSchema,
-          systemInstruction,
-        }),
+        (activeModel) =>
+          buildGeminiGenerateConfig({
+            model: activeModel,
+            maxTokens,
+            temperature: 0.7,
+            json,
+            responseSchema,
+            systemInstruction,
+          }),
         signal
       )
     );
@@ -443,21 +553,23 @@ export class GeminiClient {
     } = options;
 
     const model = modelNameForTier(tier);
-    const config = buildGeminiGenerateConfig({
-      model,
-      maxTokens,
-      temperature: 0.3,
-      systemInstruction,
-      tools: functionDeclarations,
-      toolChoice,
-    });
-    const followupConfig = buildGeminiGenerateConfig({
-      model,
-      maxTokens,
-      temperature: 0.3,
-      systemInstruction,
-      tools: functionDeclarations,
-    });
+    const makeToolConfig = (activeModel: string) =>
+      buildGeminiGenerateConfig({
+        model: activeModel,
+        maxTokens,
+        temperature: 0.3,
+        systemInstruction,
+        tools: functionDeclarations,
+        toolChoice,
+      });
+    const makeFollowupConfig = (activeModel: string) =>
+      buildGeminiGenerateConfig({
+        model: activeModel,
+        maxTokens,
+        temperature: 0.3,
+        systemInstruction,
+        tools: functionDeclarations,
+      });
 
     const contents: Content[] = [
       ...trimHistoryToUserStart(history),
@@ -466,7 +578,7 @@ export class GeminiClient {
 
     return this.withDeadline(async (signal) => {
       const toolsUsed: string[] = [];
-      let result = await this.generate(model, contents, config, signal);
+      let result = await this.generateWithFallback(model, contents, makeToolConfig, signal);
 
       for (let round = 0; round < maxRounds; round++) {
         signal.throwIfAborted();
@@ -507,7 +619,7 @@ export class GeminiClient {
           return { text: '', toolsUsed };
         }
         signal.throwIfAborted();
-        result = await this.generate(model, contents, followupConfig, signal);
+        result = await this.generateWithFallback(model, contents, makeFollowupConfig, signal);
       }
 
       const leftover = result.functionCalls;
@@ -536,7 +648,7 @@ export class GeminiClient {
       responseSchema,
     } = options;
 
-    const model = fullModelName();
+    const model = liteModelName();
     const contents: Content[] = [
       ...trimHistoryToUserStart(history),
       {
@@ -549,17 +661,18 @@ export class GeminiClient {
     ];
 
     const result = await this.withDeadline((signal) =>
-      this.generate(
+      this.generateWithFallback(
         model,
         contents,
-        buildGeminiGenerateConfig({
-          model,
-          maxTokens,
-          temperature: 0.7,
-          json,
-          responseSchema: json ? responseSchema ?? { type: 'object' } : undefined,
-          systemInstruction,
-        }),
+        (activeModel) =>
+          buildGeminiGenerateConfig({
+            model: activeModel,
+            maxTokens,
+            temperature: 0.7,
+            json,
+            responseSchema: json ? responseSchema ?? { type: 'object' } : undefined,
+            systemInstruction,
+          }),
         signal
       )
     );
