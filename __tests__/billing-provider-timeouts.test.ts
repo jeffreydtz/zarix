@@ -31,14 +31,14 @@ describe('bounded Gemini SDK requests and tool-loop safety', () => {
     const pending = kind === 'chat' ? client.chat('test') : kind === 'image'
       ? client.chatWithImage('test', 'ZmFrZQ==', 'image/jpeg')
       : client.chatWithTools('test', { functionDeclarations: [], onToolCall: vi.fn() });
-    await expect(pending).rejects.toThrow('synthetic abort');
+    await expect(pending).rejects.toThrow(/abort/i);
     expect(signal?.aborted).toBe(true); expect(fetch).toHaveBeenCalledOnce();
   });
   it('aborts a stalled response after a successful tool instead of retrying that write', async () => {
     vi.mocked(fetch).mockResolvedValueOnce(sdkResponse([{ functionCall: { name: 'create_transaction', args: {} } }]));
     vi.mocked(fetch).mockImplementationOnce((_url, options) => stall(options?.signal as AbortSignal));
     const write = vi.fn().mockResolvedValue({ success: true });
-    await expect(new GeminiClient('isolated-test-key').chatWithTools('test', { functionDeclarations: [], onToolCall: write })).rejects.toThrow('synthetic abort');
+    await expect(new GeminiClient('isolated-test-key').chatWithTools('test', { functionDeclarations: [], onToolCall: write })).rejects.toThrow(/abort/i);
     expect(write).toHaveBeenCalledOnce(); expect(fetch).toHaveBeenCalledTimes(2);
   });
   it('stops the actual model loop immediately on an ambiguous mutation', async () => {

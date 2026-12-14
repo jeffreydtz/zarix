@@ -45,7 +45,10 @@ vi.mock('@/lib/supabase/server', () => ({ createServiceClientSync: () => ({ from
 vi.mock('@/lib/services/accounts', () => ({ accountsService: { list: mocks.list, getTotalBalance: mocks.total } }));
 vi.mock('@/lib/services/transactions', () => ({ transactionsService: {}, excludedCurrenciesNote: vi.fn() }));
 vi.mock('@/lib/services/cotizaciones', () => ({ cotizacionesService: {} }));
-vi.mock('@/lib/ai/gemini', () => ({ getGeminiForUser: mocks.gemini, GeminiMissingKeyError: class extends Error {} }));
+vi.mock('@/lib/ai/gemini', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/ai/gemini')>();
+  return { ...actual, getGeminiForUser: mocks.gemini };
+});
 vi.mock('@/lib/ai/prompts', () => ({ sanitizeForPrompt: (value: string) => value }));
 vi.mock('@/lib/services/botSessions', () => ({
   appendBotTurn: mocks.append, clearBotSession: vi.fn(), getStoredTurns: async () => [], storedTurnsToGeminiHistory: () => [],
@@ -111,8 +114,18 @@ beforeEach(() => {
 
 afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
-function assertSafeErrorLog(label: string) {
-  expect(console.error).toHaveBeenCalledWith(label);
+function assertSafeErrorLog(label: string, detailed = false) {
+  const calls = vi.mocked(console.error).mock.calls.filter(call => call[0] === label);
+  expect(calls.length).toBeGreaterThanOrEqual(1);
+  if (detailed) {
+    const payload = calls[0][1] as { message?: string; status?: unknown; model?: unknown };
+    expect(payload).toEqual(expect.objectContaining({ message: expect.any(String) }));
+    expect(payload).toHaveProperty('status');
+    expect(payload).toHaveProperty('model');
+    expect(payload.message).not.toMatch(/canary|fixture-transport-token|fixture-private-user-text/i);
+  } else {
+    expect(calls[0]).toEqual([label]);
+  }
   const output = [console.error, console.warn, console.log, console.info]
     .flatMap(spy => vi.mocked(spy).mock.calls).map(call => inspect(call, { depth: 8 })).join('\n');
   for (const value of [CANARY, FIXTURE_TOKEN, FIXTURE_TEXT]) expect(output).not.toContain(value);
@@ -126,7 +139,7 @@ describe('CNF-10 application bot catches omit arbitrary provider/data exceptions
     const { handleTelegramUpdate } = await import('@/lib/telegram/bot');
     await handleTelegramUpdate(update('photo'));
     expect(mocks.replies.at(-1)).toBe('Hubo un error procesando la imagen. ¿Podés intentar con otra foto o escribirme el gasto?');
-    assertSafeErrorLog('Photo processing error:');
+    assertSafeErrorLog('Photo processing error:', true);
   });
 
   it('photo proposal persistence failure retains its no-confirmation reply and omits the exception', async () => {
@@ -143,7 +156,7 @@ describe('CNF-10 application bot catches omit arbitrary provider/data exceptions
     const { handleTelegramUpdate } = await import('@/lib/telegram/bot');
     await handleTelegramUpdate(update('voice'));
     expect(mocks.replies.at(-1)).toBe('No pude procesar el audio. ¿Podés escribirme el gasto?');
-    assertSafeErrorLog('Voice processing error:');
+    assertSafeErrorLog('Voice processing error:', true);
   });
 
   it('voice memory failure retains its warning and omits raw exception/transcription', async () => {
@@ -159,7 +172,7 @@ describe('CNF-10 application bot catches omit arbitrary provider/data exceptions
     const { handleTelegramUpdate } = await import('@/lib/telegram/bot');
     await handleTelegramUpdate(update('text'));
     expect(mocks.replies.at(-1)).toBe('Hubo un error procesando tu mensaje. ¿Podés reformularlo? Por ejemplo: "gasté 500 en almacén"');
-    assertSafeErrorLog('Bot error:');
+    assertSafeErrorLog('Bot error:', true);
   });
 
   it('does not map arbitrary 404/account substrings onto specialized replies', async () => {
@@ -168,7 +181,7 @@ describe('CNF-10 application bot catches omit arbitrary provider/data exceptions
     await handleTelegramUpdate(update('text'));
     expect(mocks.replies.at(-1)).toBe('Hubo un error procesando tu mensaje. ¿Podés reformularlo? Por ejemplo: "gasté 500 en almacén"');
     expect(mocks.replies.at(-1)).not.toMatch(/cuentas|IA no está disponible/i);
-    assertSafeErrorLog('Bot error:');
+    assertSafeErrorLog('Bot error:', true);
   });
 
   it('text memory failure retains its warning and omits raw exception/message', async () => {
@@ -184,6 +197,6 @@ describe('CNF-10 application bot catches omit arbitrary provider/data exceptions
     const { handleTelegramUpdate } = await import('@/lib/telegram/bot');
     await handleTelegramUpdate(update('command'));
     expect(mocks.replies.at(-1)).toBe('Uy, algo falló de mi lado. Probá de nuevo en un toque.');
-    assertSafeErrorLog('Telegram handler error:');
+    assertSafeErrorLog('Telegram handler error:', true);
   });
 });

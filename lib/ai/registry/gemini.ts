@@ -1,4 +1,3 @@
-import { SchemaType, type FunctionDeclaration, type Schema } from '@google/generative-ai';
 import type { ZodTypeAny } from 'zod';
 import {
   ZodArray,
@@ -16,6 +15,14 @@ import {
   ZodUnion,
 } from 'zod';
 import { TOOL_CATALOG } from './catalog';
+
+export type GeminiJsonSchema = Record<string, unknown>;
+
+export type GeminiFunctionDeclaration = {
+  name: string;
+  description: string;
+  parametersJsonSchema?: GeminiJsonSchema;
+};
 
 function unwrap(schema: ZodTypeAny): ZodTypeAny {
   let current: ZodTypeAny = schema;
@@ -37,69 +44,81 @@ function unwrap(schema: ZodTypeAny): ZodTypeAny {
   return current;
 }
 
-function zodToGemini(schema: ZodTypeAny): Schema {
+function isOptionalParam(schema: ZodTypeAny): boolean {
+  return (
+    schema instanceof ZodOptional ||
+    schema instanceof ZodDefault ||
+    schema instanceof ZodNullable
+  );
+}
+
+function isIntNumber(schema: ZodNumber): boolean {
+  const checks = (schema._def as { checks?: Array<{ kind?: string }> }).checks ?? [];
+  return checks.some((check) => check.kind === 'int');
+}
+
+/**
+ * JSON Schema for Gemini function parameters.
+ * Avoids the old SDK `format: "enum"` and empty `properties: {}` objects that
+ * 400 on gemini-3.x-flash-lite. Nullable fields are advertised as their inner
+ * type (they stay optional) so we never send `anyOf: [..., {type:null}]`.
+ */
+export function zodToGeminiJsonSchema(schema: ZodTypeAny): GeminiJsonSchema | undefined {
   const inner = unwrap(schema);
   if (inner instanceof ZodString) {
-    return { type: SchemaType.STRING };
+    return { type: 'string' };
   }
   if (inner instanceof ZodNumber) {
-    return { type: SchemaType.NUMBER };
+    return { type: isIntNumber(inner) ? 'integer' : 'number' };
   }
   if (inner instanceof ZodBoolean) {
-    return { type: SchemaType.BOOLEAN };
+    return { type: 'boolean' };
   }
   if (inner instanceof ZodEnum) {
-    const values = inner._def.values as string[];
-    return { type: SchemaType.STRING, format: 'enum', enum: values };
+    return { type: 'string', enum: inner._def.values as string[] };
   }
   if (inner instanceof ZodLiteral) {
-    return { type: SchemaType.STRING, format: 'enum', enum: [String(inner._def.value)] };
+    const value = inner._def.value;
+    const literalType =
+      typeof value === 'number' ? 'number' : typeof value === 'boolean' ? 'boolean' : 'string';
+    return { type: literalType, enum: [value] };
   }
   if (inner instanceof ZodArray) {
-    return { type: SchemaType.ARRAY, items: zodToGemini(inner._def.type as ZodTypeAny) };
+    const items = zodToGeminiJsonSchema(inner._def.type as ZodTypeAny) ?? { type: 'object' };
+    return { type: 'array', items };
   }
   if (inner instanceof ZodUnion) {
-    const options = inner._def.options as ZodTypeAny[];
-    const enums = options
-      .map((opt) => unwrap(opt))
-      .filter((opt): opt is ZodEnum<[string, ...string[]]> => opt instanceof ZodEnum);
-    if (enums.length === options.length) {
-      return { type: SchemaType.STRING, format: 'enum', enum: enums.flatMap((e) => e._def.values) };
-    }
-    return zodToGemini(options[0]);
+    return zodToGeminiJsonSchema((inner._def.options as ZodTypeAny[])[0]);
   }
   if (inner instanceof ZodObject) {
     const shape = inner._def.shape() as Record<string, ZodTypeAny>;
-    const properties: Record<string, Schema> = {};
+    const properties: Record<string, GeminiJsonSchema> = {};
     const required: string[] = [];
     for (const [key, child] of Object.entries(shape)) {
-      properties[key] = zodToGemini(child);
-      const naked = child;
-      const isOptional =
-        naked instanceof ZodOptional ||
-        naked instanceof ZodDefault ||
-        (naked instanceof ZodNullable && !(unwrap(naked) instanceof ZodObject));
-      if (!isOptional && !(child instanceof ZodOptional) && !(child instanceof ZodDefault)) {
-        required.push(key);
-      }
+      const node = zodToGeminiJsonSchema(child);
+      if (!node) continue;
+      properties[key] = node;
+      if (!isOptionalParam(child)) required.push(key);
     }
-    const obj: Schema = { type: SchemaType.OBJECT, properties };
-    if (required.length) (obj as { required?: string[] }).required = required;
+    if (Object.keys(properties).length === 0) return undefined;
+    const obj: GeminiJsonSchema = { type: 'object', properties, additionalProperties: false };
+    if (required.length) obj.required = required;
     return obj;
   }
-  return { type: SchemaType.OBJECT, properties: {} };
+  return undefined;
 }
 
-export function registryToolToGemini(name: string): FunctionDeclaration {
+export function registryToolToGemini(name: string): GeminiFunctionDeclaration {
   const tool = TOOL_CATALOG.find((t) => t.name === name);
   if (!tool) throw new Error(`Unknown registry tool: ${name}`);
+  const parametersJsonSchema = zodToGeminiJsonSchema(tool.schema);
   return {
     name: tool.name,
     description: tool.description,
-    parameters: zodToGemini(tool.schema) as FunctionDeclaration['parameters'],
+    ...(parametersJsonSchema ? { parametersJsonSchema } : {}),
   };
 }
 
-export function geminiFunctionDeclarations(): FunctionDeclaration[] {
+export function geminiFunctionDeclarations(): GeminiFunctionDeclaration[] {
   return TOOL_CATALOG.map((tool) => registryToolToGemini(tool.name));
 }
