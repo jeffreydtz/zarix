@@ -1,5 +1,6 @@
 import { looksLikeLedgerQuery, READ_TOOL_NAMES } from '@/lib/ai/chat-guardrails';
 import { coerceToolAmount, normalizeRegistryToolArgs, parseTicketProposal } from '@/lib/ai/registry/normalize-args';
+import { stripUntrustedWrappers } from '@/lib/ai/registry/mask';
 
 export type ChatToolIntent = 'write' | 'query' | 'none';
 
@@ -198,8 +199,10 @@ export function formatSpendingReply(
 ): string {
   const total = Number(response.total);
   const amount = formatAmount(Number.isFinite(total) ? total : 0);
-  const period = typeof response.period === 'string' && response.period.trim() ? response.period : 'este período';
-  const category = typeof response.category === 'string' ? response.category.trim() : '';
+  const period = stripUntrustedWrappers(
+    typeof response.period === 'string' && response.period.trim() ? response.period : 'este período'
+  );
+  const category = stripUntrustedWrappers(typeof response.category === 'string' ? response.category : '');
   if (category) return `En ${category} ${period} gastaste ${amount}.`;
   return `${period} gastaste ${amount}.`;
 }

@@ -159,6 +159,14 @@ describe('CNF-10 application bot catches omit arbitrary provider/data exceptions
     assertSafeErrorLog('Voice processing error:', true);
   });
 
+  it('voice AbortError after transcription uses the timeout reply', async () => {
+    mocks.chat.mockRejectedValue(Object.assign(new Error('aborted'), { name: 'AbortError' }));
+    const { handleTelegramUpdate } = await import('@/lib/telegram/bot');
+    await handleTelegramUpdate(update('voice'));
+    expect(mocks.replies.at(-1)).toBe('Google tardó demasiado. Reintentá en un toque o escribime el gasto.');
+    assertSafeErrorLog('Voice processing error:', true);
+  });
+
   it('voice memory failure retains its warning and omits raw exception/transcription', async () => {
     mocks.append.mockRejectedValue(error());
     const { handleTelegramUpdate } = await import('@/lib/telegram/bot');
