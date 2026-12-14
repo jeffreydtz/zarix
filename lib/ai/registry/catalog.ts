@@ -8,7 +8,7 @@ export const TOOL_CATALOG: readonly RegistryTool[] = [
   {
     name: 'create_transaction',
     description:
-      'Registra UN movimiento (gasto, ingreso o transferencia). MCP/REST: no escribas el libro hasta que el usuario confirme. Primero llamá sin confirm (queda en la bandeja de pendientes) y, si el usuario acepta, volvé a llamar con confirm=true. Gemini debe mostrar el preview y pedir confirmación.',
+      'Registra UN movimiento en el libro. Obligatorio: type (expense|income|transfer) y amount (número, ej 15000 no "15.000"). account y category son nombres, no ids. transactionDate en YYYY-MM-DD. En Telegram y el chat de la app escribe YA: no uses confirm ni pendingId. Si el usuario dice sí a un ticket, copiá type/amount/currency/account/category/description/transactionDate del turno anterior.',
     schema: TOOL_SCHEMAS.create_transaction,
     readOnly: false,
     scopes: ['write'],

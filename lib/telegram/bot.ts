@@ -12,6 +12,7 @@ import {
   RECEIPT_RESPONSE_SCHEMA,
   summarizeGeminiError,
 } from '@/lib/ai/gemini';
+import { coerceToolAmount } from '@/lib/ai/registry/normalize-args';
 import { transactionsService, excludedCurrenciesNote } from '@/lib/services/transactions';
 import { accountsService } from '@/lib/services/accounts';
 import { cotizacionesService } from '@/lib/services/cotizaciones';
@@ -537,7 +538,8 @@ Si no es un ticket/factura o no podés extraer información:
       return ctx.reply(parsed.message || 'No encontré información de gasto en la imagen. ¿Es un ticket de compra?');
     }
 
-    const amount = Number(parsed.amount);
+    const coercedAmount = coerceToolAmount(parsed.amount);
+    const amount = typeof coercedAmount === 'number' ? coercedAmount : Number(parsed.amount);
     if (!amount || amount <= 0) {
       return ctx.reply('Detecté un ticket pero no pude leer el monto. ¿Me lo escribís?');
     }
@@ -564,13 +566,13 @@ Si no es un ticket/factura o no podés extraer información:
     // registra con create_transaction. Sin estado en `global` (no sobrevive a
     // serverless: cada request puede ser una instancia distinta).
     const memoryTurn =
-      `Analicé la foto de un ticket y detecté un gasto para confirmar: ` +
-      `monto ${amount} ${currency}` +
-      (suggestedAccount ? `, cuenta sugerida "${suggestedAccount}"` : '') +
-      (category ? `, categoría "${category}"` : '') +
-      `, descripción "${description}"` +
-      (parsed.date ? `, fecha ${parsed.date}` : '') +
-      `. Le pregunté al usuario si lo registro; si confirma, registrá este gasto con estos datos.`;
+      `Ticket para create_transaction si el usuario confirma: ` +
+      `type=expense amount=${amount} currency=${currency}` +
+      (suggestedAccount ? ` account="${suggestedAccount}"` : '') +
+      (category ? ` category="${category}"` : '') +
+      ` description="${description}"` +
+      (parsed.date ? ` transactionDate=${parsed.date}` : '') +
+      `. Si dice sí, llamá create_transaction con esos campos (amount numérico, type=expense). No uses confirm ni pendingId.`;
     try {
       await appendBotTurn(user.id, ctx.chat.id, '[Foto de un ticket de compra]', memoryTurn);
     } catch {

@@ -15,6 +15,7 @@ import type { ExecutedTransactionSummary } from '@/types/internal-ai-chat';
 import { asUntrustedData, maskSensitiveValue, UNTRUSTED_INSTRUCTION, UNTRUSTED_OPEN } from './mask';
 import { getRegistryTool, isRemoteWriteTool, WRITE_TOOL_NAMES } from './catalog';
 import { MAX_TOOL_BATCH, remoteConfirmHasExtraFields, remoteConfirmSchema, TOOL_SCHEMAS } from './schemas';
+import { normalizeRegistryToolArgs } from './normalize-args';
 import { rateLimitAllow } from '@/lib/rate-limit';
 import { resolveToolPeriod } from '@/lib/tool-period';
 import type { RegistryToolContext, RegistryToolResult, ToolArgs, WriteChannel } from './types';
@@ -327,9 +328,14 @@ async function executeRegistryToolImpl(
 
   const schema = (TOOL_SCHEMAS as Record<string, { safeParse: (v: unknown) => { success: boolean; data?: ToolArgs } }>)[name];
   if (!schema) return { response: { success: false, error: `Herramienta desconocida: ${name}` } };
-  const parsed = schema.safeParse(args);
+  const normalized = normalizeRegistryToolArgs(name, args);
+  const parsed = schema.safeParse(normalized);
   if (!parsed.success || !parsed.data) {
-    return { response: { success: false, error: 'Argumentos inválidos.' } };
+    const hint =
+      name === 'create_transaction'
+        ? ' create_transaction necesita type (expense|income|transfer) y amount numérico (sin puntos de miles).'
+        : '';
+    return { response: { success: false, error: `Argumentos inválidos.${hint}` } };
   }
   const safeArgs: ToolArgs = parsed.data;
 

@@ -2,12 +2,21 @@ import { createHash, randomUUID } from 'node:crypto';
 import { withFinancialRequestContext } from '@/lib/financial-request-context';
 import { withPlanQuota, AmbiguousPlanWorkError } from '@/lib/plans/service';
 import { getGeminiForUser, type GeminiContent } from '@/lib/ai/gemini';
+import {
+  HALLUCINATED_WRITE_REPLY,
+  MISSING_READ_TOOL_REPLY,
+  claimsUnverifiedWrite,
+  looksLikeLedgerQuery,
+  stripInternalHistoryMarkers,
+  usedReadTool,
+} from '@/lib/ai/chat-guardrails';
 import { buildBotSystemPrompt, type FinancialContext } from '@/lib/ai/prompts';
 import {
   BOT_FUNCTION_DECLARATIONS,
   BOT_WRITE_TOOLS,
   executeBotTool,
 } from '@/lib/ai/bot-tools';
+import { mergeTicketProposal } from '@/lib/ai/registry/normalize-args';
 import type {
   ExecutedTransactionSummary,
   InternalAiChatHistoryItem,
@@ -68,7 +77,8 @@ export function mapHistoryToGemini(history: InternalAiChatHistoryItem[] = []): G
     if (!raw) continue;
     const clipped = raw.slice(0, MAX_CHAT_MESSAGE_CHARS);
     // Turnos del modelo en formato JSON viejo → quedarnos solo con el texto.
-    const text = role === 'model' ? parseLegacyActionJson(clipped)?.response ?? clipped : clipped;
+    const legacy = role === 'model' ? parseLegacyActionJson(clipped)?.response ?? clipped : clipped;
+    const text = stripInternalHistoryMarkers(legacy);
     if (text.trim()) out.push({ role, parts: [{ text }] });
   }
   return out;
@@ -130,7 +140,11 @@ export async function processInternalAiChatMessage(input: {
               return { success: false, error: 'Límite de escrituras en este mensaje. Confirmá el resto después.' };
             }
           }
-          const out = await executeBotTool(name, args, {
+          const toolArgs =
+            name === 'create_transaction' || name === 'create_transactions'
+              ? mergeTicketProposal(args, input.history)
+              : args;
+          const out = await executeBotTool(name, toolArgs, {
             userId: input.userId,
             financialContext: input.financialContext,
             source: input.source ?? 'web',
@@ -192,32 +206,33 @@ export async function processInternalAiChatMessage(input: {
       }
 
       const didWrite = executed.length > 0 || successfulWrites.size > 0;
-
-      const fallback = executed.length
+      const cleanedModelText = stripInternalHistoryMarkers(assistantText);
+      const ledgerSummary = executed.length
         ? executed.map(executionSummaryLine).join('\n')
-        : 'Listo.';
+        : '';
 
-      const message = failedWrites.length
-        ? [...(executed.length ? [fallback] : []), ...failedWrites].join('\n')
-        : assistantText || fallback;
-
-      // Historial (memoria del bot): si se ejecutó una tool de escritura, dejamos
-      // una marca explícita. Sin esto, lo guardado es pura prosa de confirmación y
-      // "entrena" al modelo a confirmar SIN volver a llamar la tool → el próximo
-      // movimiento no se persiste. No se muestra al usuario (solo va al history).
-      const writeToolsUsed = Array.from(successfulWrites);
-      const historyText = writeToolsUsed.length
-        ? `${message}\n⟦ejecuté ${writeToolsUsed.join(', ')} con resultado confirmado⟧`
-        : message;
+      let message: string;
+      if (pendingConfirm) {
+        message = stripInternalHistoryMarkers(pendingConfirm.preview);
+      } else if (didWrite) {
+        // User-facing confirmation comes from the tool/ledger result, never model prose.
+        message = ledgerSummary || 'Listo.';
+      } else if (failedWrites.length) {
+        message = failedWrites.map(stripInternalHistoryMarkers).join('\n');
+      } else if (claimsUnverifiedWrite(cleanedModelText)) {
+        message = HALLUCINATED_WRITE_REPLY;
+      } else if (looksLikeLedgerQuery(messageText) && !usedReadTool(toolsUsed)) {
+        message = MISSING_READ_TOOL_REPLY;
+      } else {
+        message = cleanedModelText || 'Listo.';
+      }
 
       return {
         mode: pendingConfirm ? 'confirm' : didWrite ? 'executed' : 'chat',
-        assistant_message: pendingConfirm
-          ? pendingConfirm.preview
-          : message,
+        assistant_message: message,
         executed: executed.length ? executed : undefined,
         pending_confirm: pendingConfirm,
-        raw_response: historyText,
+        raw_response: message,
       };
     } catch (error) {
       if (writeAttempted) throw new AmbiguousPlanWorkError(error);
