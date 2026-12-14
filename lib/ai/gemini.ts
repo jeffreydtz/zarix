@@ -142,7 +142,33 @@ const URL_RE = /https?:\/\/[^\s"'\\]+/gi;
 const GOOGLE_STATUS =
   /\b(INVALID_ARGUMENT|FAILED_PRECONDITION|RESOURCE_EXHAUSTED|PERMISSION_DENIED|NOT_FOUND|UNAVAILABLE|DEADLINE_EXCEEDED|MALFORMED_FUNCTION_CALL)\b/;
 
+const DEFAULT_TEXT_TIMEOUT_MS = 20_000;
+const DEFAULT_MEDIA_TIMEOUT_MS = 25_000;
+const MAX_TEXT_TIMEOUT_MS = 20_000;
+const MAX_MEDIA_TIMEOUT_MS = 28_000;
+const MAX_TOOLS_LOOP_MS = 55_000;
 const DEFAULT_QUOTA_RETRY_MS = 1500;
+
+export type GeminiAttemptKind = 'text' | 'media';
+
+/** Fresh budget for one generateContent call. Media is sized for photo/voice. */
+export function geminiAttemptTimeoutMs(kind: GeminiAttemptKind): number {
+  if (kind === 'media') {
+    const configured = Number(process.env.GEMINI_MEDIA_TIMEOUT_MS);
+    const raw =
+      Number.isFinite(configured) && configured > 0 ? configured : DEFAULT_MEDIA_TIMEOUT_MS;
+    return Math.min(raw, MAX_MEDIA_TIMEOUT_MS);
+  }
+  const configured = Number(process.env.GEMINI_TIMEOUT_MS);
+  const raw =
+    Number.isFinite(configured) && configured > 0 ? configured : DEFAULT_TEXT_TIMEOUT_MS;
+  return Math.min(raw, MAX_TEXT_TIMEOUT_MS);
+}
+
+function toolsLoopTimeoutMs(): number {
+  const attempt = geminiAttemptTimeoutMs('text');
+  return Math.min(MAX_TOOLS_LOOP_MS, attempt * 2 + Math.max(5_000, attempt));
+}
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -425,11 +451,9 @@ export class GeminiClient {
     this.genAI = new GoogleGenAI({ apiKey: apiKey.trim() });
   }
 
-  private async withDeadline<T>(run: (signal: AbortSignal) => Promise<T>): Promise<T> {
-    const configured = Number(process.env.GEMINI_TIMEOUT_MS);
-    const timeout = Number.isFinite(configured) && configured > 0 ? Math.min(configured, 45_000) : 20_000;
+  private async withDeadline<T>(ms: number, run: (signal: AbortSignal) => Promise<T>): Promise<T> {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeout);
+    const timer = setTimeout(() => controller.abort(), ms);
     try {
       return await run(controller.signal);
     } finally {
@@ -437,43 +461,75 @@ export class GeminiClient {
     }
   }
 
+  private async withAttemptDeadline<T>(
+    ms: number,
+    parent: AbortSignal | undefined,
+    run: (signal: AbortSignal) => Promise<T>
+  ): Promise<T> {
+    if (parent?.aborted) {
+      const reason = parent.reason instanceof Error ? parent.reason : new Error('aborted');
+      reason.name = 'AbortError';
+      throw reason;
+    }
+    const controller = new AbortController();
+    const onParentAbort = () => controller.abort(parent?.reason);
+    parent?.addEventListener('abort', onParentAbort, { once: true });
+    const timer = setTimeout(() => controller.abort(), ms);
+    try {
+      return await run(controller.signal);
+    } finally {
+      clearTimeout(timer);
+      parent?.removeEventListener('abort', onParentAbort);
+    }
+  }
+
   private async generateWithFallback(
     primaryModel: string,
     contents: Content[],
     makeConfig: (model: string) => GenerateContentConfig,
-    signal: AbortSignal
+    attemptMs: number,
+    parent?: AbortSignal
   ) {
-    const run = (model: string) =>
+    const run = (model: string, signal: AbortSignal) =>
       this.genAI.models.generateContent({
         model,
         contents,
         config: { ...makeConfig(model), abortSignal: signal },
       });
+    const attempt = (model: string) =>
+      this.withAttemptDeadline(attemptMs, parent, (signal) => run(model, signal));
     try {
-      return await run(primaryModel);
+      return await attempt(primaryModel);
     } catch (error) {
       tagErrorModel(error, primaryModel);
-      logGeminiQuota(error, primaryModel);
-      if (signal.aborted || !isGeminiQuotaError(error)) throw error;
+      if (isGeminiQuotaError(error)) logGeminiQuota(error, primaryModel);
+      else if (isGeminiTimeoutError(error)) {
+        console.error('[gemini] attempt timeout', { model: primaryModel, timeoutMs: attemptMs });
+      }
       const fallback = fallbackModelName();
+      const retryable = isGeminiQuotaError(error) || isGeminiTimeoutError(error);
+      if (parent?.aborted || !retryable) throw error;
       if (fallback && fallback !== primaryModel) {
-        signal.throwIfAborted();
         try {
-          return await run(fallback);
+          return await attempt(fallback);
         } catch (retryError) {
           tagErrorModel(retryError, fallback);
-          logGeminiQuota(retryError, fallback);
+          if (isGeminiQuotaError(retryError)) logGeminiQuota(retryError, fallback);
+          else if (isGeminiTimeoutError(retryError)) {
+            console.error('[gemini] attempt timeout', { model: fallback, timeoutMs: attemptMs });
+          }
           throw retryError;
         }
       }
+      if (!isGeminiQuotaError(error)) throw error;
       const wait = quotaRetryDelayMs();
       if (wait > 0) await sleep(wait);
-      signal.throwIfAborted();
+      if (parent?.aborted) throw error;
       try {
-        return await run(primaryModel);
+        return await attempt(primaryModel);
       } catch (retryError) {
         tagErrorModel(retryError, primaryModel);
-        logGeminiQuota(retryError, primaryModel);
+        if (isGeminiQuotaError(retryError)) logGeminiQuota(retryError, primaryModel);
         throw retryError;
       }
     }
@@ -495,21 +551,19 @@ export class GeminiClient {
       { role: 'user', parts: [{ text: message }] },
     ];
 
-    const result = await this.withDeadline((signal) =>
-      this.generateWithFallback(
-        model,
-        contents,
-        (activeModel) =>
-          buildGeminiGenerateConfig({
-            model: activeModel,
-            maxTokens,
-            temperature: 0.7,
-            json,
-            responseSchema,
-            systemInstruction,
-          }),
-        signal
-      )
+    const result = await this.generateWithFallback(
+      model,
+      contents,
+      (activeModel) =>
+        buildGeminiGenerateConfig({
+          model: activeModel,
+          maxTokens,
+          temperature: 0.7,
+          json,
+          responseSchema,
+          systemInstruction,
+        }),
+      geminiAttemptTimeoutMs('text')
     );
     return extractText(result);
   }
@@ -576,9 +630,10 @@ export class GeminiClient {
       { role: 'user', parts: [{ text: message }] },
     ];
 
-    return this.withDeadline(async (signal) => {
+    const attemptMs = geminiAttemptTimeoutMs('text');
+    return this.withDeadline(toolsLoopTimeoutMs(), async (signal) => {
       const toolsUsed: string[] = [];
-      let result = await this.generateWithFallback(model, contents, makeToolConfig, signal);
+      let result = await this.generateWithFallback(model, contents, makeToolConfig, attemptMs, signal);
 
       for (let round = 0; round < maxRounds; round++) {
         signal.throwIfAborted();
@@ -619,7 +674,7 @@ export class GeminiClient {
           return { text: '', toolsUsed };
         }
         signal.throwIfAborted();
-        result = await this.generateWithFallback(model, contents, makeFollowupConfig, signal);
+        result = await this.generateWithFallback(model, contents, makeFollowupConfig, attemptMs, signal);
       }
 
       const leftover = result.functionCalls;
@@ -660,21 +715,19 @@ export class GeminiClient {
       },
     ];
 
-    const result = await this.withDeadline((signal) =>
-      this.generateWithFallback(
-        model,
-        contents,
-        (activeModel) =>
-          buildGeminiGenerateConfig({
-            model: activeModel,
-            maxTokens,
-            temperature: 0.7,
-            json,
-            responseSchema: json ? responseSchema ?? { type: 'object' } : undefined,
-            systemInstruction,
-          }),
-        signal
-      )
+    const result = await this.generateWithFallback(
+      model,
+      contents,
+      (activeModel) =>
+        buildGeminiGenerateConfig({
+          model: activeModel,
+          maxTokens,
+          temperature: 0.7,
+          json,
+          responseSchema: json ? responseSchema ?? { type: 'object' } : undefined,
+          systemInstruction,
+        }),
+      geminiAttemptTimeoutMs('media')
     );
     return extractText(result);
   }

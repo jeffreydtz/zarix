@@ -3,6 +3,7 @@ import {
   GeminiClient,
   RECEIPT_RESPONSE_SCHEMA,
   buildGeminiGenerateConfig,
+  geminiAttemptTimeoutMs,
   geminiQuotaUserReply,
   inspectGeminiQuota,
   isGeminiTimeoutError,
@@ -207,6 +208,7 @@ describe('GeminiClient tool loop on @google/genai', () => {
     vi.stubEnv('GEMINI_MODEL_FULL', 'gemini-3.5-flash-lite');
     vi.stubEnv('GEMINI_MODEL_LITE', 'gemini-3.5-flash-lite');
     vi.stubEnv('GEMINI_TIMEOUT_MS', '500');
+    vi.stubEnv('GEMINI_MEDIA_TIMEOUT_MS', '40');
     vi.stubEnv('GEMINI_QUOTA_RETRY_MS', '0');
     vi.stubGlobal('fetch', vi.fn());
   });
@@ -249,6 +251,48 @@ describe('GeminiClient tool loop on @google/genai', () => {
     );
     expect(text).toBe('ok');
     expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('gives photo/voice 25s per attempt by default', () => {
+    vi.unstubAllEnvs();
+    expect(geminiAttemptTimeoutMs('media')).toBe(25_000);
+    expect(geminiAttemptTimeoutMs('text')).toBe(20_000);
+    vi.stubEnv('GEMINI_MODEL_FULL', 'gemini-3.5-flash-lite');
+    vi.stubEnv('GEMINI_MODEL_LITE', 'gemini-3.5-flash-lite');
+    vi.stubEnv('GEMINI_TIMEOUT_MS', '500');
+    vi.stubEnv('GEMINI_MEDIA_TIMEOUT_MS', '40');
+    vi.stubEnv('GEMINI_QUOTA_RETRY_MS', '0');
+  });
+
+  it('falls back after a primary timeout on a fresh abort signal', async () => {
+    vi.stubEnv('GEMINI_MODEL_LITE', 'gemini-2.5-flash-lite');
+    vi.stubEnv('GEMINI_MODEL_FALLBACK', 'gemini-3.5-flash-lite');
+    const signals: AbortSignal[] = [];
+    vi.mocked(fetch).mockImplementation(async (_url, options) => {
+      const signal = options?.signal as AbortSignal;
+      signals.push(signal);
+      if (signals.length === 1) {
+        return new Promise((_resolve, reject) => {
+          signal.addEventListener('abort', () => {
+            reject(Object.assign(new Error('aborted'), { name: 'AbortError' }));
+          }, { once: true });
+        });
+      }
+      return sdkResponse([{ text: 'ok' }]);
+    });
+
+    const text = await new GeminiClient('isolated-test-key').chatWithImage(
+      'ticket',
+      'ZmFrZQ==',
+      'audio/ogg',
+      { json: false }
+    );
+    expect(text).toBe('ok');
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(signals[0].aborted).toBe(true);
+    expect(signals[1].aborted).toBe(false);
+    expect(String(vi.mocked(fetch).mock.calls[0][0])).toContain('gemini-2.5-flash-lite');
+    expect(String(vi.mocked(fetch).mock.calls[1][0])).toContain('gemini-3.5-flash-lite');
   });
 
   it('falls back once to GEMINI_MODEL_FALLBACK after a 429', async () => {

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createServiceClientSync } from '@/lib/supabase/server';
 import { handleCustomTelegramUpdate } from '@/lib/telegram/bot';
+import { enqueueTelegramWork } from '@/lib/telegram/enqueue-work';
 import {
   deriveCustomWebhookHeaderSecret,
   verifyConfiguredSecret,
@@ -42,19 +43,16 @@ export async function POST(req: NextRequest, props: { params: Promise<{ secret: 
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
 
-  // Tras validar el secret del path, SIEMPRE 200: un 500 hace que Telegram
-  // reintente el update y se dupliquen transacciones.
-  try {
-    const update = await req.json();
-    // SEGURIDAD (fix cross-tenant): el bot propio actúa SIEMPRE como su dueño
-    // (resuelto por el secret), nunca por el chat.id del payload.
-    await handleCustomTelegramUpdate(update, botToken, {
-      userId: row.id,
-      chatId: row.telegram_chat_id ?? null,
-    });
-  } catch {
-    console.error('Custom Telegram webhook error:');
-  }
-
+  const update = await req.json();
+  // SEGURIDAD (fix cross-tenant): el bot propio actúa SIEMPRE como su dueño
+  // (resuelto por el secret), nunca por el chat.id del payload.
+  await enqueueTelegramWork(
+    () =>
+      handleCustomTelegramUpdate(update, botToken, {
+        userId: row.id,
+        chatId: row.telegram_chat_id ?? null,
+      }),
+    'Custom Telegram webhook error:'
+  );
   return NextResponse.json({ ok: true });
 }

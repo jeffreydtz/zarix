@@ -86,6 +86,35 @@ describe('AI financial write outcomes', () => {
     expect(result.assistant_message).toBe(
       formatLedgerConfirmation({ amount: 1200, categoryName: 'Comida', accountName: 'Efectivo ARS' })
     );
+    expect(result.assistant_message).toContain('en Comida');
+  });
+  it('leaves "gastos varios del kiosco" uncategorized and does not invent a category in the confirmation', async () => {
+    mocks.tool.mockResolvedValue({
+      response: { success: true },
+      executed: [{ summary: 'gastos varios del kiosco', currency: 'ARS', amount: 500, accountName: 'Efectivo ARS' }],
+    });
+    const result = await processInternalAiChatMessage({
+      ...input,
+      message: 'gasté 500 en gastos varios del kiosco',
+      financialContext: {
+        accounts: [{ name: 'Efectivo ARS', type: 'cash', is_active: true, currency: 'ARS' }],
+        categories: [
+          { id: 'c1', name: 'Comida', type: 'expense', parent_id: null },
+          { id: 'c-serv', name: 'Servicios', type: 'expense', parent_id: null },
+        ],
+      } as any,
+    });
+    expect(mocks.chat).not.toHaveBeenCalled();
+    expect(mocks.tool).toHaveBeenCalledWith(
+      'create_transaction',
+      expect.objectContaining({ type: 'expense', amount: 500, description: 'gastos varios del kiosco' }),
+      expect.any(Object)
+    );
+    expect(mocks.tool.mock.calls[0][1].category).toBeUndefined();
+    expect(result.assistant_message).toBe(
+      formatLedgerConfirmation({ amount: 500, accountName: 'Efectivo ARS' })
+    );
+    expect(result.assistant_message).not.toMatch(/en Servicios|en Comida/);
   });
   it('writes a parseable expense without asking Gemini', async () => {
     mocks.tool.mockResolvedValue({

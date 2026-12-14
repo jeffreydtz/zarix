@@ -9,14 +9,19 @@ import { AmbiguousFinancialMutationError } from '@/lib/financial-mutation-error'
 import { downloadTelegramMedia } from '@/lib/telegram/download-media';
 import { sendTelegramDm } from '@/lib/telegram/send';
 const sdkResponse = (parts: unknown[]) => new Response(JSON.stringify({ candidates: [{ content: { role: 'model', parts }, finishReason: 'STOP' }] }));
+function abortErr(): Error {
+  return Object.assign(new Error('synthetic abort'), { name: 'AbortError' });
+}
 function stall(signal: AbortSignal): Promise<never> {
   return new Promise((_resolve, reject) => {
-    if (signal.aborted) return reject(new Error('synthetic abort'));
-    signal.addEventListener('abort', () => reject(new Error('synthetic abort')), { once: true });
+    if (signal.aborted) return reject(abortErr());
+    signal.addEventListener('abort', () => reject(abortErr()), { once: true });
   });
 }
 beforeEach(() => {
   vi.stubEnv('GEMINI_TIMEOUT_MS', '10');
+  vi.stubEnv('GEMINI_MEDIA_TIMEOUT_MS', '10');
+  vi.stubEnv('GEMINI_MODEL_FALLBACK', '');
   vi.stubEnv('TELEGRAM_MEDIA_TIMEOUT_MS', '10');
   vi.stubEnv('TELEGRAM_SEND_TIMEOUT_MS', '10');
   vi.stubEnv('TELEGRAM_BOT_TOKEN', 'isolated-test-token');
