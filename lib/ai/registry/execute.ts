@@ -18,6 +18,7 @@ import { MAX_TOOL_BATCH, remoteConfirmHasExtraFields, remoteConfirmSchema, TOOL_
 import { normalizeRegistryToolArgs } from './normalize-args';
 import { rateLimitAllow } from '@/lib/rate-limit';
 import { resolveToolPeriod } from '@/lib/tool-period';
+import { categorySubtreeNames } from '@/lib/ai/fast-path';
 import type { RegistryToolContext, RegistryToolResult, ToolArgs, WriteChannel } from './types';
 
 export type { RegistryToolContext as BotToolContext, RegistryToolResult as BotToolResult };
@@ -694,14 +695,28 @@ async function executeRegistryToolImpl(
       const total = breakdown.reduce((s, c) => s + c.amount, 0);
       const category = str(safeArgs.category);
       if (category) {
-        const c = breakdown.find((x) => x.name.toLowerCase().includes(category.toLowerCase()));
+        const subtree = categorySubtreeNames(category, financialContext.categories);
+        const wanted = new Set(subtree.map((name) => name.toLowerCase()));
+        const rows = breakdown.filter((x) => {
+          const name = x.name.toLowerCase();
+          return wanted.has(name) || name.includes(category.toLowerCase());
+        });
+        const summed = rows.reduce(
+          (acc, row) => ({ total: acc.total + row.amount, count: acc.count + row.count }),
+          { total: 0, count: 0 }
+        );
+        const display =
+          subtree.find((name) => name.toLowerCase() === category.toLowerCase()) ||
+          subtree[0] ||
+          rows[0]?.name ||
+          category;
         return {
           response: {
             period: label,
-            category: asUntrustedData(c?.name ?? category),
-            total: round(c?.amount ?? 0),
-            count: c?.count ?? 0,
-            found: Boolean(c),
+            category: asUntrustedData(display),
+            total: round(summed.total),
+            count: summed.count,
+            found: rows.length > 0,
             untrusted: true,
             untrusted_instruction: UNTRUSTED_INSTRUCTION,
           },

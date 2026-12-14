@@ -35,6 +35,7 @@ import {
   processInternalAiChatMessage,
 } from '@/lib/services/internal-ai-chat';
 import { escapeMd } from '@/lib/telegram/markdown';
+import { receiptDescription, receiptTransactionDate } from '@/lib/telegram/receipt-proposal';
 import { buildTelegramSummaryScheduleLines } from '@/lib/notification-schedule';
 import type { SubscriptionStatus } from '@/types/database';
 import type { InternalAiChatHistoryItem } from '@/types/internal-ai-chat';
@@ -512,7 +513,7 @@ Respondé en JSON:
   "category": "nombre de categoría sugerida",
   "suggestedAccount": "nombre de cuenta sugerida",
   "confidence": "high" | "medium" | "low",
-  "description": "descripción corta para la transacción"
+  "description": "nombre del comercio (el mismo que merchant)"
 }
 
 Si no es un ticket/factura o no podés extraer información:
@@ -550,9 +551,10 @@ Si no es un ticket/factura o no podés extraer información:
 
     const currency = String(parsed.currency || 'ARS').toUpperCase();
     const merchant = parsed.merchant || 'comercio';
-    const description = parsed.description || merchant;
+    const description = receiptDescription(parsed);
     const category = parsed.category || null;
     const suggestedAccount = parsed.suggestedAccount || null;
+    const transactionDate = receiptTransactionDate(parsed.date);
     const confidenceEmoji =
       parsed.confidence === 'high' ? '✅' : parsed.confidence === 'medium' ? '⚠️' : '❓';
 
@@ -575,7 +577,7 @@ Si no es un ticket/factura o no podés extraer información:
       (suggestedAccount ? ` account="${suggestedAccount}"` : '') +
       (category ? ` category="${category}"` : '') +
       ` description="${description}"` +
-      (parsed.date ? ` transactionDate=${parsed.date}` : '') +
+      (transactionDate ? ` transactionDate=${transactionDate}` : '') +
       `. Si dice sí, llamá create_transaction con esos campos (amount numérico, type=expense). No uses confirm ni pendingId.`;
     try {
       await appendBotTurn(user.id, ctx.chat.id, '[Foto de un ticket de compra]', memoryTurn);

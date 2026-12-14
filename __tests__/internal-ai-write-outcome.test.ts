@@ -66,21 +66,25 @@ describe('AI financial write outcomes', () => {
   it('writes "gasté 1200 en la verdulería" without asking Gemini', async () => {
     mocks.tool.mockResolvedValue({
       response: { success: true },
-      executed: [{ summary: 'verdulería', currency: 'ARS', amount: 1200, accountName: 'Efectivo ARS', categoryName: 'Alimentos' }],
+      executed: [{ summary: 'verdulería', currency: 'ARS', amount: 1200, accountName: 'Efectivo ARS', categoryName: 'Comida' }],
     });
     const result = await processInternalAiChatMessage({
       ...input,
       message: 'gasté 1200 en la verdulería',
+      financialContext: {
+        accounts: [{ name: 'Efectivo ARS', type: 'cash', is_active: true, currency: 'ARS' }],
+        categories: [{ id: 'c1', name: 'Comida', type: 'expense', parent_id: null }],
+      } as any,
     });
     expect(mocks.chat).not.toHaveBeenCalled();
     expect(mocks.tool).toHaveBeenCalledWith(
       'create_transaction',
-      expect.objectContaining({ type: 'expense', amount: 1200, description: 'verdulería' }),
+      expect.objectContaining({ type: 'expense', amount: 1200, description: 'verdulería', category: 'Comida' }),
       expect.any(Object)
     );
     expect(result.mode).toBe('executed');
     expect(result.assistant_message).toBe(
-      formatLedgerConfirmation({ amount: 1200, categoryName: 'Alimentos', accountName: 'Efectivo ARS' })
+      formatLedgerConfirmation({ amount: 1200, categoryName: 'Comida', accountName: 'Efectivo ARS' })
     );
   });
   it('writes a parseable expense without asking Gemini', async () => {
@@ -90,12 +94,19 @@ describe('AI financial write outcomes', () => {
     });
     const result = await processInternalAiChatMessage({
       ...input,
-      message: 'pagué 800 de estacionamiento con la visa',
+      message: 'Pagué 800 de estacionamiento con la visa.',
+      financialContext: {
+        accounts: [
+          { name: 'Efectivo ARS', type: 'cash', is_active: true, currency: 'ARS' },
+          { name: 'TC Galicia Visa', type: 'credit_card', is_active: true, currency: 'ARS' },
+        ],
+        categories: [{ id: 'c2', name: 'Transporte', type: 'expense', parent_id: null }],
+      } as any,
     });
     expect(mocks.chat).not.toHaveBeenCalled();
     expect(mocks.tool).toHaveBeenCalledWith(
       'create_transaction',
-      expect.objectContaining({ type: 'expense', amount: 800, account: 'visa' }),
+      expect.objectContaining({ type: 'expense', amount: 800, account: 'TC Galicia Visa', category: 'Transporte' }),
       expect.any(Object)
     );
     expect(result.mode).toBe('executed');
@@ -215,6 +226,13 @@ describe('AI financial write outcomes', () => {
     const result = await processInternalAiChatMessage({
       ...input,
       message: 'sí',
+      financialContext: {
+        accounts: [
+          { name: 'Efectivo ARS', type: 'cash', is_active: true, currency: 'ARS' },
+          { name: 'TC Galicia Visa', type: 'credit_card', is_active: true, currency: 'ARS' },
+        ],
+        categories: [{ id: 'c2', name: 'Transporte', type: 'expense', parent_id: null }],
+      } as any,
       history: [
         { role: 'user', text: '[Foto de un ticket de compra]' },
         { role: 'model', text: ticket },
@@ -226,7 +244,7 @@ describe('AI financial write outcomes', () => {
     });
     expect(mocks.tool).toHaveBeenCalledWith(
       'create_transaction',
-      expect.objectContaining({ type: 'expense', amount: 800, account: 'visa' }),
+      expect.objectContaining({ type: 'expense', amount: 800, account: 'TC Galicia Visa', category: 'Transporte' }),
       expect.any(Object)
     );
     expect(mocks.chat).not.toHaveBeenCalled();
@@ -235,6 +253,24 @@ describe('AI financial write outcomes', () => {
       formatLedgerConfirmation({ amount: 800, categoryName: 'Transporte', accountName: 'TC Galicia Visa' })
     );
     expect(result.assistant_message).not.toMatch(/GALLEGA|^-/);
+  });
+  it('asks which account when a card mention is ambiguous, without Gemini', async () => {
+    const result = await processInternalAiChatMessage({
+      ...input,
+      message: 'pagué 500 con la tarjeta',
+      financialContext: {
+        accounts: [
+          { name: 'TC Galicia Visa', type: 'credit_card', is_active: true, currency: 'ARS' },
+          { name: 'Mastercard Galicia', type: 'credit_card', is_active: true, currency: 'ARS' },
+        ],
+        categories: [],
+      } as any,
+    });
+    expect(mocks.chat).not.toHaveBeenCalled();
+    expect(mocks.tool).not.toHaveBeenCalled();
+    expect(result.mode).toBe('chat');
+    expect(result.assistant_message).toMatch(/TC Galicia Visa/);
+    expect(result.assistant_message).toMatch(/Mastercard Galicia/);
   });
   it('calls get_spending when Gemini quota-fails a comida query', async () => {
     mocks.tool.mockResolvedValue({

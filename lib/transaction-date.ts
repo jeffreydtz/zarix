@@ -223,6 +223,21 @@ export function isoToLocalDateInputValue(iso: string): string {
   return dateToLocalYmd(d);
 }
 
+/** Date-only ticket day + the current Córdoba clock, as UTC ISO. */
+export function stampCivilDateWithCordobaClock(ymd: string, now: Date = new Date()): string | undefined {
+  if (!isCivilYmd(ymd)) return undefined;
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: APP_CIVIL_TIMEZONE,
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hourCycle: 'h23',
+  }).formatToParts(now);
+  const get = (type: string) => parts.find((p) => p.type === type)?.value ?? '00';
+  const iso = new Date(`${ymd}T${get('hour')}:${get('minute')}:${get('second')}-03:00`);
+  return Number.isNaN(iso.getTime()) ? undefined : iso.toISOString();
+}
+
 /**
  * Fecha devuelta por el bot (IA) o por parseo de ticket: `YYYY-MM-DD`, ISO completo, etc.
  * Si no es válida, `undefined` → el caller usa la hora actual.

@@ -7,6 +7,7 @@ import {
   formatTransactionWhen,
   isoToLocalDateInputValue,
   parseBotTransactionDateInput,
+  stampCivilDateWithCordobaClock,
   parseCivilMonthQuery,
   isCivilYmd,
   startOfMonthYmd,
@@ -72,6 +73,14 @@ describe('isoToLocalDateInputValue', () => {
 
   it('falls back to today for an unparseable ISO', () => {
     expect(isoToLocalDateInputValue('garbage')).toBe(todayLocalYmd());
+  });
+});
+
+describe('stampCivilDateWithCordobaClock', () => {
+  it('keeps the civil day and uses the current Córdoba clock instead of noon UTC', () => {
+    const now = new Date('2026-12-14T20:10:00.000Z');
+    expect(stampCivilDateWithCordobaClock('2026-12-14', now)).toBe('2026-12-14T20:10:00.000Z');
+    expect(transactionCivilYmd('2026-12-14T20:10:00.000Z', APP_CIVIL_TIMEZONE)).toBe('2026-12-14');
   });
 });
 

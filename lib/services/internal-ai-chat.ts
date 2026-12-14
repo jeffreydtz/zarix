@@ -20,6 +20,7 @@ import {
   isOrdinalAccountMessage,
   looksLikeWriteFollowUp,
   parseSpendingQuery,
+  resolveFastPathWrite,
   resolveListedAccount,
   toolChoiceForIntent,
 } from '@/lib/ai/follow-up-write';
@@ -188,13 +189,28 @@ export async function processInternalAiChatMessage(input: {
       const toolsUsed: string[] = [];
       let modelToolNames: string[] = [];
       const filledWrite =
-        intent === 'write' ? completeFollowUpWriteArgs(messageText, input.history, listedAccounts) : null;
+        intent === 'write'
+          ? resolveFastPathWrite(
+              messageText,
+              input.history,
+              listedAccounts,
+              input.financialContext.categories
+            )
+          : null;
+      if (filledWrite?.kind === 'ask_account') {
+        const message = stripUntrustedWrappers(filledWrite.message);
+        return {
+          mode: 'chat',
+          assistant_message: message,
+          raw_response: message,
+        };
+      }
       if (intent === 'query') {
         const query = parseSpendingQuery(messageText);
         await runTool('get_spending', query);
         if (!toolsUsed.includes('get_spending')) toolsUsed.push('get_spending');
-      } else if (filledWrite && typeof filledWrite.amount === 'number') {
-        await runTool('create_transaction', filledWrite);
+      } else if (filledWrite?.kind === 'write' && typeof filledWrite.args.amount === 'number') {
+        await runTool('create_transaction', filledWrite.args);
         if (!toolsUsed.includes('create_transaction')) toolsUsed.push('create_transaction');
       } else {
         const gemini = await getGeminiForUser(input.userId);
@@ -253,7 +269,12 @@ export async function processInternalAiChatMessage(input: {
         intent === 'write' &&
         looksLikeWriteFollowUp(messageText, input.history)
       ) {
-        const filled = completeFollowUpWriteArgs(messageText, input.history, listedAccounts);
+        const filled = completeFollowUpWriteArgs(
+          messageText,
+          input.history,
+          listedAccounts,
+          input.financialContext.categories
+        );
         if (filled && typeof filled.amount === 'number') {
           await runTool('create_transaction', filled);
           if (!toolsUsed.includes('create_transaction')) toolsUsed.push('create_transaction');
