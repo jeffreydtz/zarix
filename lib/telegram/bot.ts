@@ -11,9 +11,11 @@ import {
   GeminiMissingKeyError,
   geminiQuotaUserReply,
   GEMINI_TIMEOUT_USER_REPLY,
+  GEMINI_UNAVAILABLE_USER_REPLY,
   RECEIPT_RESPONSE_SCHEMA,
   isGeminiQuotaError,
   isGeminiTimeoutError,
+  isGeminiUnavailableError,
   summarizeGeminiError,
 } from '@/lib/ai/gemini';
 import { coerceToolAmount } from '@/lib/ai/registry/normalize-args';
@@ -611,6 +613,7 @@ Si no es un ticket/factura o no podés extraer información:
     }
     if (isGeminiQuotaError(error)) return ctx.reply(geminiQuotaUserReply(error));
     if (isGeminiTimeoutError(error)) return ctx.reply(GEMINI_TIMEOUT_USER_REPLY);
+    if (isGeminiUnavailableError(error)) return ctx.reply(GEMINI_UNAVAILABLE_USER_REPLY);
     return ctx.reply('Hubo un error procesando la imagen. ¿Podés intentar con otra foto o escribirme el gasto?');
   }
 });
@@ -770,6 +773,7 @@ bot.on(message('voice'), async (ctx) => {
     }
     if (isGeminiQuotaError(error)) return ctx.reply(geminiQuotaUserReply(error));
     if (isGeminiTimeoutError(error)) return ctx.reply(GEMINI_TIMEOUT_USER_REPLY);
+    if (isGeminiUnavailableError(error)) return ctx.reply(GEMINI_UNAVAILABLE_USER_REPLY);
     return ctx.reply('No pude procesar el audio. ¿Podés escribirme el gasto?');
   }
 });
@@ -867,6 +871,7 @@ bot.on(message('text'), async (ctx) => {
     }
     if (isGeminiQuotaError(error)) return ctx.reply(geminiQuotaUserReply(error));
     if (isGeminiTimeoutError(error)) return ctx.reply(GEMINI_TIMEOUT_USER_REPLY);
+    if (isGeminiUnavailableError(error)) return ctx.reply(GEMINI_UNAVAILABLE_USER_REPLY);
 
     return ctx.reply('Hubo un error procesando tu mensaje. ¿Podés reformularlo? Por ejemplo: "gasté 500 en almacén"');
   }

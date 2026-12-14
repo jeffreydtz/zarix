@@ -139,6 +139,58 @@ function assertSafeErrorLog(label: string, detailed = false) {
 }
 
 describe('CNF-10 application bot catches omit arbitrary provider/data exceptions', () => {
+  it('photo OCR stores the pending draft and asks to confirm from a mocked model JSON', async () => {
+    mocks.gemini.mockResolvedValue({
+      chatWithImage: async () =>
+        JSON.stringify({
+          found: true,
+          amount: 27200,
+          currency: 'ARS',
+          merchant: 'SUPERMERCADO LA GALLEGA',
+          date: '2026-12-14',
+          category: 'Super',
+          suggestedAccount: 'TC Galicia Visa',
+          confidence: 'high',
+        }),
+    });
+    const { handleTelegramUpdate } = await import('@/lib/telegram/bot');
+    await handleTelegramUpdate(update('photo'));
+    expect(mocks.chat).not.toHaveBeenCalled();
+    expect(mocks.append).toHaveBeenCalledWith(
+      'fixture-owner',
+      731,
+      '[Foto de un ticket de compra]',
+      expect.stringContaining('account="TC Galicia Visa"'),
+      expect.objectContaining({
+        type: 'expense',
+        amount: 27200,
+        currency: 'ARS',
+        account: 'TC Galicia Visa',
+        category: 'Super',
+        description: 'SUPERMERCADO LA GALLEGA',
+      })
+    );
+    expect(mocks.replies.at(-1)).toMatch(/SUPERMERCADO LA GALLEGA/);
+    expect(mocks.replies.at(-1)).toMatch(/TC Galicia Visa/);
+    expect(mocks.replies.at(-1)).toMatch(/¿Lo registro/);
+  });
+
+  it('photo 503 after fallback uses the saturado reply, not the generic image error', async () => {
+    mocks.gemini.mockRejectedValue(
+      Object.assign(
+        new Error(
+          'UNAVAILABLE: {"error":{"code":503,"message":"This model is currently experiencing high demand.","status":"UNAVAILABLE"}}'
+        ),
+        { status: 503, model: 'gemini-3.5-flash-lite' }
+      )
+    );
+    const { handleTelegramUpdate } = await import('@/lib/telegram/bot');
+    await handleTelegramUpdate(update('photo'));
+    expect(mocks.replies.at(-1)).toBe('Google está saturado en este momento. Reintentá en un toque o escribime el gasto.');
+    expect(mocks.replies.at(-1)).not.toMatch(/procesando la imagen/);
+    assertSafeErrorLog('Photo processing error:', true);
+  });
+
   it('photo processing failure retains the public reply and logs only its event', async () => {
     mocks.gemini.mockRejectedValue(error());
     const { handleTelegramUpdate } = await import('@/lib/telegram/bot');
