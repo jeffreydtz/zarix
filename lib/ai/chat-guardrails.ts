@@ -49,3 +49,19 @@ export function looksLikeLedgerQuery(message: string): boolean {
 export function usedReadTool(toolsUsed: readonly string[]): boolean {
   return toolsUsed.some((name) => READ_TOOL_NAMES.has(name));
 }
+
+export function formatArsAmount(amount: number): string {
+  return `$${Number(amount).toLocaleString('es-AR')}`;
+}
+
+/** User-facing write confirmation. Built from the ledger result, never model prose. */
+export function formatLedgerConfirmation(executed: {
+  amount: number;
+  accountName?: string;
+  categoryName?: string;
+}): string {
+  const parts = [`Listo, registré ${formatArsAmount(executed.amount)}`];
+  if (executed.categoryName?.trim()) parts.push(`en ${executed.categoryName.trim()}`);
+  if (executed.accountName?.trim()) parts.push(`con ${executed.accountName.trim()}`);
+  return `${parts.join(' ')}.`;
+}

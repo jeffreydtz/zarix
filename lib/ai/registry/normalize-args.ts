@@ -123,18 +123,35 @@ export function parseTicketProposal(text: string): Record<string, unknown> | nul
 
 export function mergeTicketProposal(
   args: Record<string, unknown>,
-  history: Array<{ role?: string; text?: string }> | undefined
+  history: Array<{ role?: string; text?: string }> | undefined,
+  currentMessage?: string
 ): Record<string, unknown> {
   if (!history?.length) return args;
-  let proposal: Record<string, unknown> | null = null;
+  let lastModelText = '';
   for (let i = history.length - 1; i >= 0; i -= 1) {
     const turn = history[i];
-    if (turn?.role !== 'model' || !turn.text) continue;
-    proposal = parseTicketProposal(turn.text);
-    if (proposal) break;
+    if (turn?.role === 'model' && turn.text) {
+      lastModelText = turn.text;
+      break;
+    }
   }
+  const proposal = parseTicketProposal(lastModelText);
   if (!proposal) return args;
   const incoming = normalizeRegistryToolArgs('create_transaction', args);
+  if (
+    typeof incoming.amount === 'number' &&
+    typeof proposal.amount === 'number' &&
+    incoming.amount !== proposal.amount
+  ) {
+    return incoming;
+  }
+  const ownAmount = String(currentMessage || '').match(/(\d{1,3}(?:\.\d{3})+|\d+(?:[.,]\d+)?)/);
+  if (ownAmount) {
+    const n = coerceToolAmount(ownAmount[1]);
+    if (typeof n === 'number' && typeof proposal.amount === 'number' && n !== proposal.amount) {
+      return incoming;
+    }
+  }
   const merged = { ...proposal };
   for (const [key, value] of Object.entries(incoming)) {
     if (value !== undefined && value !== null && value !== '') merged[key] = value;

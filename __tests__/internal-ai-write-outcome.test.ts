@@ -1,9 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({ chat: vi.fn(), tool: vi.fn(), quota: vi.fn() }));
-vi.mock('@/lib/ai/gemini', () => ({ getGeminiForUser: async () => ({ chatWithTools: mocks.chat }) }));
+vi.mock('@/lib/ai/gemini', () => ({
+  getGeminiForUser: async () => ({ chatWithTools: mocks.chat }),
+  isGeminiQuotaError: (error: unknown) =>
+    Boolean(error && typeof error === 'object' && (error as { status?: number }).status === 429),
+}));
 vi.mock('@/lib/ai/prompts', () => ({ buildBotSystemPrompt: () => 'fixture' }));
 vi.mock('@/lib/ai/bot-tools', () => ({
-  BOT_FUNCTION_DECLARATIONS: [{ name: 'create_transaction' }],
+  BOT_FUNCTION_DECLARATIONS: [{ name: 'create_transaction' }, { name: 'get_spending' }],
   BOT_WRITE_TOOLS: new Set(['create_transaction']), executeBotTool: mocks.tool,
 }));
 vi.mock('@/lib/plans/service', async importOriginal => {
@@ -12,6 +16,7 @@ vi.mock('@/lib/plans/service', async importOriginal => {
 });
 import { processInternalAiChatMessage } from '@/lib/services/internal-ai-chat';
 import { AmbiguousPlanWorkError } from '@/lib/plans/service';
+import { formatArsAmount, formatLedgerConfirmation } from '@/lib/ai/chat-guardrails';
 const input = { userId: 'owner', message: 'fixture', requestKey: 'stable', financialContext: {} as any };
 beforeEach(() => {
   vi.clearAllMocks();
@@ -32,11 +37,13 @@ describe('AI financial write outcomes', () => {
     expect(result.executed).toBeUndefined();
   });
   it('only confirms proven successful writes', async () => {
-    mocks.tool.mockResolvedValue({ response: { success: true }, executed: [{ summary: 'Gasto', currency: 'ARS', amount: 1, accountName: 'Fixture' }] });
+    mocks.tool.mockResolvedValue({
+      response: { success: true },
+      executed: [{ summary: 'Gasto', currency: 'ARS', amount: 1, accountName: 'Fixture' }],
+    });
     const result = await processInternalAiChatMessage(input);
     expect(result.mode).toBe('executed');
-    expect(result.assistant_message).toContain('Gasto');
-    expect(result.assistant_message).not.toMatch(/registré/i);
+    expect(result.assistant_message).toBe(formatLedgerConfirmation({ amount: 1, accountName: 'Fixture' }));
     expect(result.assistant_message).not.toContain('⟦');
     expect(result.raw_response).not.toContain('ejecuté');
     expect(result.raw_response).not.toContain('⟦');
@@ -76,21 +83,41 @@ describe('AI financial write outcomes', () => {
       text: 'En comida este mes gastaste $27.200.',
       toolsUsed: [],
     });
+    mocks.tool.mockResolvedValue({
+      response: { total: 26000, period: 'este mes', category: 'Comida' },
+    });
     const result = await processInternalAiChatMessage({
       ...input,
       message: 'cuánto gasté en comida este mes',
     });
-    expect(result.mode).toBe('chat');
-    expect(result.assistant_message).toBe(
-      'No consulté tus datos en este turno. Preguntame de nuevo, por ejemplo: "cuánto gasté en comida este mes".'
+    expect(mocks.chat).toHaveBeenCalledWith(
+      'cuánto gasté en comida este mes',
+      expect.objectContaining({
+        toolChoice: expect.objectContaining({
+          mode: 'ANY',
+          allowedFunctionNames: expect.arrayContaining(['get_spending']),
+        }),
+      })
     );
+    expect(mocks.tool).toHaveBeenCalledWith(
+      'get_spending',
+      expect.objectContaining({ category: 'comida', period: 'this_month' }),
+      expect.any(Object)
+    );
+    expect(result.mode).toBe('chat');
+    expect(result.assistant_message).toBe(`En Comida este mes gastaste ${formatArsAmount(26000)}.`);
     expect(result.assistant_message).not.toContain('27.200');
-    expect(mocks.tool).not.toHaveBeenCalled();
   });
   it('fills create_transaction from a ticket proposal when the model only sends confirm=true', async () => {
     mocks.tool.mockResolvedValue({
       response: { success: true },
-      executed: [{ summary: 'La Gallega', currency: 'ARS', amount: 15000, accountName: 'TC Galicia Visa' }],
+      executed: [{
+        summary: 'La Gallega',
+        currency: 'ARS',
+        amount: 15000,
+        accountName: 'TC Galicia Visa',
+        categoryName: 'Super',
+      }],
     });
     mocks.chat.mockImplementation(async (_message, options) => {
       await options.onToolCall('create_transaction', { confirm: true });
@@ -123,8 +150,106 @@ describe('AI financial write outcomes', () => {
       expect.any(Object)
     );
     expect(result.mode).toBe('executed');
-    expect(result.assistant_message).toContain('La Gallega');
+    expect(result.assistant_message).toBe(
+      formatLedgerConfirmation({ amount: 15000, categoryName: 'Super', accountName: 'TC Galicia Visa' })
+    );
     expect(result.assistant_message).not.toContain('⟦');
+  });
+  it('resolves "la primera" to the first listed account and writes via the tool', async () => {
+    mocks.chat.mockResolvedValue({ text: 'Listo, registré.', toolsUsed: [] });
+    mocks.tool.mockResolvedValue({
+      response: { success: true },
+      executed: [{ summary: 'verdulería', currency: 'ARS', amount: 1200, accountName: 'Efectivo ARS', categoryName: 'Alimentos' }],
+    });
+    const result = await processInternalAiChatMessage({
+      ...input,
+      message: 'la primera',
+      financialContext: {
+        accounts: [
+          { name: 'Efectivo ARS', is_active: true },
+          { name: 'TC Galicia Visa', is_active: true },
+        ],
+      } as any,
+      history: [
+        { role: 'user', text: 'gasté 1200 en la verdulería' },
+        { role: 'model', text: '¿Con qué cuenta lo cargo? 1. Efectivo ARS 2. TC Galicia Visa' },
+      ],
+    });
+    expect(mocks.chat).toHaveBeenCalledWith(
+      'la primera',
+      expect.objectContaining({
+        toolChoice: expect.objectContaining({
+          mode: 'ANY',
+          allowedFunctionNames: expect.arrayContaining(['create_transaction']),
+        }),
+      })
+    );
+    expect(mocks.tool).toHaveBeenCalledWith(
+      'create_transaction',
+      expect.objectContaining({ type: 'expense', amount: 1200, account: 'Efectivo ARS' }),
+      expect.any(Object)
+    );
+    expect(result.mode).toBe('executed');
+    expect(result.assistant_message).toBe(
+      formatLedgerConfirmation({ amount: 1200, categoryName: 'Alimentos', accountName: 'Efectivo ARS' })
+    );
+  });
+  it('does not copy a consumed photo ticket onto a later write', async () => {
+    mocks.tool.mockResolvedValue({
+      response: { success: true },
+      executed: [{
+        summary: 'estacionamiento',
+        currency: 'ARS',
+        amount: 800,
+        accountName: 'TC Galicia Visa',
+        categoryName: 'Transporte',
+      }],
+    });
+    mocks.chat.mockImplementation(async (_message, options) => {
+      await options.onToolCall('create_transaction', { type: 'expense', amount: 800, account: 'visa' });
+      return { text: 'Listo', toolsUsed: ['create_transaction'] };
+    });
+    const ticket =
+      'Ticket para create_transaction si el usuario confirma: type=expense amount=15000 currency=ARS account="TC Galicia Visa" category="Super" description="SUPERMERCADO LA GALLEGA" transactionDate=2026-12-14';
+    const result = await processInternalAiChatMessage({
+      ...input,
+      message: 'sí',
+      history: [
+        { role: 'user', text: '[Foto de un ticket de compra]' },
+        { role: 'model', text: ticket },
+        { role: 'user', text: 'sí' },
+        { role: 'model', text: formatLedgerConfirmation({ amount: 15000, categoryName: 'Super', accountName: 'TC Galicia Visa' }) },
+        { role: 'user', text: '800 de estacionamiento con la visa' },
+        { role: 'model', text: '¿Con qué cuenta lo registramos?' },
+      ],
+    });
+    expect(mocks.tool).toHaveBeenCalledWith(
+      'create_transaction',
+      expect.objectContaining({ type: 'expense', amount: 800, account: 'visa' }),
+      expect.any(Object)
+    );
+    expect(mocks.tool.mock.calls[0][1]).not.toMatchObject({ description: 'SUPERMERCADO LA GALLEGA' });
+    expect(result.assistant_message).toBe(
+      formatLedgerConfirmation({ amount: 800, categoryName: 'Transporte', accountName: 'TC Galicia Visa' })
+    );
+    expect(result.assistant_message).not.toMatch(/GALLEGA|^-/);
+  });
+  it('calls get_spending when Gemini quota-fails a comida query', async () => {
+    mocks.chat.mockRejectedValue(Object.assign(new Error('RESOURCE_EXHAUSTED'), { status: 429 }));
+    mocks.tool.mockResolvedValue({
+      response: { total: 26000, period: 'este mes', category: 'Comida' },
+    });
+    const result = await processInternalAiChatMessage({
+      ...input,
+      message: 'cuánto gasté en comida este mes',
+    });
+    expect(mocks.tool).toHaveBeenCalledWith(
+      'get_spending',
+      expect.objectContaining({ category: 'comida', period: 'this_month' }),
+      expect.any(Object)
+    );
+    expect(result.assistant_message).toBe(`En Comida este mes gastaste ${formatArsAmount(26000)}.`);
+    expect(result.assistant_message).not.toMatch(/error procesando/i);
   });
   it('a provider failure after any write attempt remains ambiguous', async () => {
     mocks.tool.mockResolvedValue({ response: { success: true } });

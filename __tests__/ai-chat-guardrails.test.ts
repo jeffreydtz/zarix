@@ -2,10 +2,16 @@ import { describe, expect, it } from 'vitest';
 import {
   HALLUCINATED_WRITE_REPLY,
   claimsUnverifiedWrite,
+  formatLedgerConfirmation,
   looksLikeLedgerQuery,
   stripInternalHistoryMarkers,
   usedReadTool,
 } from '@/lib/ai/chat-guardrails';
+import {
+  completeFollowUpWriteArgs,
+  inferChatToolIntent,
+  resolveListedAccount,
+} from '@/lib/ai/follow-up-write';
 import {
   coerceToolAmount,
   mergeTicketProposal,
@@ -99,5 +105,50 @@ describe('create_transaction arg coercion', () => {
       type: 'expense',
       transactionDate: '2026-12-14',
     });
+  });
+
+  it('does not merge a stale ticket once a later model turn is not the proposal', () => {
+    const ticket =
+      'Ticket para create_transaction si el usuario confirma: type=expense amount=15000 currency=ARS account="TC Galicia Visa" category="Super" description="SUPERMERCADO LA GALLEGA" transactionDate=2026-12-14';
+    const merged = mergeTicketProposal(
+      { type: 'expense', amount: 800, account: 'visa' },
+      [
+        { role: 'user', text: '[Foto de un ticket de compra]' },
+        { role: 'model', text: ticket },
+        { role: 'user', text: '800 de estacionamiento con la visa' },
+        { role: 'model', text: '¿Con qué cuenta lo registramos?' },
+      ],
+      'sí'
+    );
+    expect(merged).toMatchObject({ type: 'expense', amount: 800, account: 'visa' });
+    expect(merged.description).not.toBe('SUPERMERCADO LA GALLEGA');
+  });
+});
+
+describe('follow-up writes and confirmations', () => {
+  it('maps "la primera" to the first listed account', () => {
+    expect(
+      resolveListedAccount('la primera', [{ name: 'Efectivo ARS' }, { name: 'TC Galicia Visa' }])
+    ).toBe('Efectivo ARS');
+    const filled = completeFollowUpWriteArgs(
+      'la primera',
+      [
+        { role: 'user', text: 'gasté 1200 en la verdulería' },
+        { role: 'model', text: '¿Con qué cuenta?' },
+      ],
+      [{ name: 'Efectivo ARS' }, { name: 'TC Galicia Visa' }]
+    );
+    expect(filled).toMatchObject({ type: 'expense', amount: 1200, account: 'Efectivo ARS', description: 'verdulería' });
+    expect(inferChatToolIntent('la primera', [
+      { role: 'user', text: 'gasté 1200 en la verdulería' },
+      { role: 'model', text: '¿Con qué cuenta?' },
+    ])).toBe('write');
+    expect(inferChatToolIntent('cuánto gasté en comida este mes')).toBe('query');
+  });
+
+  it('builds a natural ledger confirmation from the tool result', () => {
+    expect(
+      formatLedgerConfirmation({ amount: 800, categoryName: 'Transporte', accountName: 'TC Galicia Visa' })
+    ).toMatch(/^Listo, registré \$800 en Transporte con TC Galicia Visa\.$/);
   });
 });

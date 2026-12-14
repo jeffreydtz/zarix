@@ -96,6 +96,16 @@ describe('parseBotTransactionDateInput', () => {
     expect(parseBotTransactionDateInput('2026-03-15T08:30:00.000Z')).toBe('2026-03-15T08:30:00.000Z');
   });
 
+  it('stores UTC-midnight date-only values on that civil day in Córdoba, not the previous evening', () => {
+    const iso = parseBotTransactionDateInput('2026-12-14T00:00:00.000Z');
+    expect(iso).toBe('2026-12-14T12:00:00.000Z');
+    expect(transactionCivilYmd(iso!, APP_CIVIL_TIMEZONE)).toBe('2026-12-14');
+    expect(transactionCivilYmd('2026-12-14T00:00:00.000Z', APP_CIVIL_TIMEZONE)).toBe('2026-12-13');
+    const now = new Date('2026-12-14T19:38:00.000Z');
+    expect(civilTodayYmd(APP_CIVIL_TIMEZONE, now)).toBe('2026-12-14');
+    expect(transactionCivilYmd(now.toISOString(), APP_CIVIL_TIMEZONE)).toBe('2026-12-14');
+  });
+
   it('returns undefined for an unparseable string', () => {
     expect(parseBotTransactionDateInput('yesterday')).toBeUndefined();
   });
