@@ -351,10 +351,22 @@ export function isGeminiTimeoutError(error: unknown, seen: Set<unknown> = new Se
   return isGeminiTimeoutError(errorCause(error), seen);
 }
 
+/** 503 UNAVAILABLE / "high demand" — not quota, not a timeout. */
+export function isGeminiUnavailableError(error: unknown, seen: Set<unknown> = new Set()): boolean {
+  if (error == null || seen.has(error)) return false;
+  seen.add(error);
+  const summary = summarizeGeminiError(error);
+  if (summary.status === 503 || /UNAVAILABLE|high demand/i.test(summary.message)) return true;
+  return isGeminiUnavailableError(errorCause(error), seen);
+}
+
 export const GEMINI_QUOTA_USER_REPLY = geminiQuotaUserReply();
 
 export const GEMINI_TIMEOUT_USER_REPLY =
   'Google tardó demasiado. Reintentá en un toque o escribime el gasto.';
+
+export const GEMINI_UNAVAILABLE_USER_REPLY =
+  'Google está saturado en este momento. Reintentá en un toque o escribime el gasto.';
 
 function tagErrorModel(error: unknown, model: string): void {
   if (error && typeof error === 'object' && !('model' in error)) {
@@ -498,28 +510,41 @@ export class GeminiClient {
       });
     const attempt = (model: string) =>
       this.withAttemptDeadline(attemptMs, parent, (signal) => run(model, signal));
-    try {
-      return await attempt(primaryModel);
-    } catch (error) {
-      tagErrorModel(error, primaryModel);
-      if (isGeminiQuotaError(error)) logGeminiQuota(error, primaryModel);
+    const note = (error: unknown, model: string) => {
+      tagErrorModel(error, model);
+      if (isGeminiQuotaError(error)) logGeminiQuota(error, model);
       else if (isGeminiTimeoutError(error)) {
-        console.error('[gemini] attempt timeout', { model: primaryModel, timeoutMs: attemptMs });
+        console.error('[gemini] attempt timeout', { model, timeoutMs: attemptMs });
+      } else if (isGeminiUnavailableError(error)) {
+        console.error('[gemini] unavailable', { model, status: 503 });
       }
-      const fallback = fallbackModelName();
-      const retryable = isGeminiQuotaError(error) || isGeminiTimeoutError(error);
-      if (parent?.aborted || !retryable) throw error;
-      if (fallback && fallback !== primaryModel) {
+    };
+    const attemptWithBusyRetry = async (model: string) => {
+      try {
+        return await attempt(model);
+      } catch (error) {
+        note(error, model);
+        if (!isGeminiUnavailableError(error) || parent?.aborted) throw error;
+        const wait = quotaRetryDelayMs();
+        if (wait > 0) await sleep(wait);
+        if (parent?.aborted) throw error;
         try {
-          return await attempt(fallback);
+          return await attempt(model);
         } catch (retryError) {
-          tagErrorModel(retryError, fallback);
-          if (isGeminiQuotaError(retryError)) logGeminiQuota(retryError, fallback);
-          else if (isGeminiTimeoutError(retryError)) {
-            console.error('[gemini] attempt timeout', { model: fallback, timeoutMs: attemptMs });
-          }
+          note(retryError, model);
           throw retryError;
         }
+      }
+    };
+    const retryable = (error: unknown) =>
+      isGeminiQuotaError(error) || isGeminiTimeoutError(error) || isGeminiUnavailableError(error);
+    try {
+      return await attemptWithBusyRetry(primaryModel);
+    } catch (error) {
+      const fallback = fallbackModelName();
+      if (parent?.aborted || !retryable(error)) throw error;
+      if (fallback && fallback !== primaryModel) {
+        return await attemptWithBusyRetry(fallback);
       }
       if (!isGeminiQuotaError(error)) throw error;
       const wait = quotaRetryDelayMs();
@@ -528,8 +553,7 @@ export class GeminiClient {
       try {
         return await attempt(primaryModel);
       } catch (retryError) {
-        tagErrorModel(retryError, primaryModel);
-        if (isGeminiQuotaError(retryError)) logGeminiQuota(retryError, primaryModel);
+        note(retryError, primaryModel);
         throw retryError;
       }
     }

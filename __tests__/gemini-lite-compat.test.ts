@@ -6,7 +6,9 @@ import {
   geminiAttemptTimeoutMs,
   geminiQuotaUserReply,
   inspectGeminiQuota,
+  isGeminiQuotaError,
   isGeminiTimeoutError,
+  isGeminiUnavailableError,
   summarizeGeminiError,
 } from '@/lib/ai/gemini';
 import { geminiFunctionDeclarations } from '@/lib/ai/registry/gemini';
@@ -154,6 +156,20 @@ describe('summarizeGeminiError', () => {
   });
 });
 
+describe('Gemini 503 UNAVAILABLE', () => {
+  it('detects high-demand 503 payloads', () => {
+    const error = Object.assign(
+      new Error(
+        'UNAVAILABLE: {"error":{"code":503,"message":"This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.","status":"UNAVAILABLE"}}'
+      ),
+      { status: 503, model: 'gemini-3.5-flash-lite' }
+    );
+    expect(isGeminiUnavailableError(error)).toBe(true);
+    expect(isGeminiQuotaError(error)).toBe(false);
+    expect(isGeminiTimeoutError(error)).toBe(false);
+  });
+});
+
 describe('Gemini 429 quota inspection', () => {
   const dayPayload = JSON.stringify({
     error: {
@@ -293,6 +309,42 @@ describe('GeminiClient tool loop on @google/genai', () => {
     expect(signals[1].aborted).toBe(false);
     expect(String(vi.mocked(fetch).mock.calls[0][0])).toContain('gemini-2.5-flash-lite');
     expect(String(vi.mocked(fetch).mock.calls[1][0])).toContain('gemini-3.5-flash-lite');
+  });
+
+  it('retries a 503 on the fallback model after a daily 429', async () => {
+    vi.stubEnv('GEMINI_MODEL_LITE', 'gemini-2.5-flash-lite');
+    vi.stubEnv('GEMINI_MODEL_FALLBACK', 'gemini-3.5-flash-lite');
+    const busy = new Response(
+      JSON.stringify({
+        error: {
+          code: 503,
+          message: 'This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.',
+          status: 'UNAVAILABLE',
+        },
+      }),
+      { status: 503, headers: { 'content-type': 'application/json' } }
+    );
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ error: { message: 'RESOURCE_EXHAUSTED', status: 'RESOURCE_EXHAUSTED', code: 429 } }), {
+          status: 429,
+          headers: { 'content-type': 'application/json' },
+        })
+      )
+      .mockResolvedValueOnce(busy)
+      .mockResolvedValueOnce(sdkResponse([{ text: '{"found":true,"amount":27200}' }]));
+
+    const text = await new GeminiClient('isolated-test-key').chatWithImage(
+      'ticket',
+      'ZmFrZQ==',
+      'image/jpeg',
+      { json: false }
+    );
+    expect(text).toContain('27200');
+    expect(fetch).toHaveBeenCalledTimes(3);
+    expect(String(vi.mocked(fetch).mock.calls[0][0])).toContain('gemini-2.5-flash-lite');
+    expect(String(vi.mocked(fetch).mock.calls[1][0])).toContain('gemini-3.5-flash-lite');
+    expect(String(vi.mocked(fetch).mock.calls[2][0])).toContain('gemini-3.5-flash-lite');
   });
 
   it('falls back once to GEMINI_MODEL_FALLBACK after a 429', async () => {
