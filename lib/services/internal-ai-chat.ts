@@ -1,15 +1,27 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { withFinancialRequestContext } from '@/lib/financial-request-context';
 import { withPlanQuota, AmbiguousPlanWorkError } from '@/lib/plans/service';
-import { getGeminiForUser, type GeminiContent } from '@/lib/ai/gemini';
+import { getGeminiForUser, isGeminiQuotaError, type GeminiContent } from '@/lib/ai/gemini';
 import {
   HALLUCINATED_WRITE_REPLY,
   MISSING_READ_TOOL_REPLY,
   claimsUnverifiedWrite,
+  formatArsAmount,
+  formatLedgerConfirmation,
   looksLikeLedgerQuery,
   stripInternalHistoryMarkers,
   usedReadTool,
 } from '@/lib/ai/chat-guardrails';
+import {
+  completeFollowUpWriteArgs,
+  formatSpendingReply,
+  inferChatToolIntent,
+  isOrdinalAccountMessage,
+  looksLikeWriteFollowUp,
+  parseSpendingQuery,
+  resolveListedAccount,
+  toolChoiceForIntent,
+} from '@/lib/ai/follow-up-write';
 import { buildBotSystemPrompt, type FinancialContext } from '@/lib/ai/prompts';
 import {
   BOT_FUNCTION_DECLARATIONS,
@@ -85,8 +97,7 @@ export function mapHistoryToGemini(history: InternalAiChatHistoryItem[] = []): G
 }
 
 function executionSummaryLine(executed: ExecutedTransactionSummary): string {
-  const cat = executed.categoryName ? ` · ${executed.categoryName}` : '';
-  return `- ${executed.summary} (${executed.currency} ${executed.amount.toLocaleString('es-AR')}, ${executed.accountName}${cat})`;
+  return formatLedgerConfirmation(executed);
 }
 
 export async function processInternalAiChatMessage(input: {
@@ -111,6 +122,8 @@ export async function processInternalAiChatMessage(input: {
     try {
       const messageText = input.prepareMessage ? await input.prepareMessage() : input.message;
       const systemPrompt = buildBotSystemPrompt(input.financialContext);
+      const intent = inferChatToolIntent(messageText, input.history);
+      const listedAccounts = (input.financialContext.accounts || []).filter((a) => a.is_active !== false);
       // Siempre 'full' (gemini-2.5-flash): el modelo lite es poco confiable para
       // function-calling y deja de llamar create_transaction (movimiento "responde
       // bien pero no impacta"). El costo extra es despreciable para este volumen.
@@ -123,54 +136,76 @@ export async function processInternalAiChatMessage(input: {
       const successfulWrites = new Set<string>();
       const failedWrites: string[] = [];
       let pendingConfirm: { preview: string } | undefined;
+      let spendingReply = '';
       const allowedTools = new Set(BOT_FUNCTION_DECLARATIONS.map((d) => d.name));
+      const toolChoice = toolChoiceForIntent(intent, allowedTools);
 
-      const { text, toolsUsed } = await gemini.chatWithTools(messageText.slice(0, MAX_CHAT_MESSAGE_CHARS), {
-        tier,
-        systemInstruction: systemPrompt,
-        history: mapHistoryToGemini(input.history),
-        functionDeclarations: BOT_FUNCTION_DECLARATIONS,
-        allowedToolNames: allowedTools,
-        maxTokens: 2048,
-        onToolCall: async (name, args) => {
-          if (BOT_WRITE_TOOLS.has(name)) {
-            writeAttempted = true;
-            writeCalls += 1;
-            if (writeCalls > 2 || executed.length >= MAX_BATCH_TRANSACTIONS) {
-              return { success: false, error: 'Límite de escrituras en este mensaje. Confirmá el resto después.' };
-            }
+      const runTool = async (name: string, args: Record<string, unknown>) => {
+        if (BOT_WRITE_TOOLS.has(name)) {
+          writeAttempted = true;
+          writeCalls += 1;
+          if (writeCalls > 2 || executed.length >= MAX_BATCH_TRANSACTIONS) {
+            return { success: false, error: 'Límite de escrituras en este mensaje. Confirmá el resto después.' };
           }
-          const toolArgs =
-            name === 'create_transaction' || name === 'create_transactions'
-              ? mergeTicketProposal(args, input.history)
-              : args;
-          const out = await executeBotTool(name, toolArgs, {
-            userId: input.userId,
-            financialContext: input.financialContext,
-            source: input.source ?? 'web',
-          });
-          if (out.response?.needs_confirm) {
-            const raw = out.response.preview;
-            let preview = '¿Confirmás esta acción?';
-            if (typeof raw === 'string' && raw.trim()) preview = raw;
-            else if (raw && typeof raw === 'object') {
-              const o = raw as Record<string, unknown>;
-              preview = [o.type, o.amount != null ? `${o.amount} ${o.currency ?? ''}`.trim() : null, o.description]
-                .filter(Boolean)
-                .join(' · ') || preview;
-            } else if (out.response.error) {
-              preview = String(out.response.error);
-            }
-            pendingConfirm = { preview };
+        }
+        let toolArgs = args;
+        if (name === 'create_transaction' || name === 'create_transactions') {
+          toolArgs = mergeTicketProposal(args, input.history, messageText);
+          const listed = resolveListedAccount(messageText, listedAccounts);
+          if (listed && (toolArgs.account == null || toolArgs.account === '' || isOrdinalAccountMessage(String(toolArgs.account)))) {
+            toolArgs = { ...toolArgs, account: listed };
           }
-          if (out.executed?.length) executed.push(...out.executed);
-          if (BOT_WRITE_TOOLS.has(name)) {
-            if (out.response?.success === true || out.executed?.length) successfulWrites.add(name);
-            else if (!out.response?.needs_confirm) failedWrites.push(String(out.response?.error || 'No se pudo completar la operación.'));
+        }
+        const out = await executeBotTool(name, toolArgs, {
+          userId: input.userId,
+          financialContext: input.financialContext,
+          source: input.source ?? 'web',
+        });
+        if (out.response?.needs_confirm) {
+          const raw = out.response.preview;
+          let preview = '¿Confirmás esta acción?';
+          if (typeof raw === 'string' && raw.trim()) preview = raw;
+          else if (raw && typeof raw === 'object') {
+            const o = raw as Record<string, unknown>;
+            preview = [o.type, o.amount != null ? `${o.amount} ${o.currency ?? ''}`.trim() : null, o.description]
+              .filter(Boolean)
+              .join(' · ') || preview;
+          } else if (out.response.error) {
+            preview = String(out.response.error);
           }
-          return out.response;
-        },
-      });
+          pendingConfirm = { preview };
+        }
+        if (out.executed?.length) executed.push(...out.executed);
+        if (BOT_WRITE_TOOLS.has(name)) {
+          if (out.response?.success === true || out.executed?.length) successfulWrites.add(name);
+          else if (!out.response?.needs_confirm) failedWrites.push(String(out.response?.error || 'No se pudo completar la operación.'));
+        }
+        if (name === 'get_spending' && out.response && typeof out.response === 'object') {
+          spendingReply = formatSpendingReply(out.response as Record<string, unknown>, formatArsAmount);
+        }
+        return out.response;
+      };
+
+      let text = '';
+      const toolsUsed: string[] = [];
+      let modelToolNames: string[] = [];
+      try {
+        const chat = await gemini.chatWithTools(messageText.slice(0, MAX_CHAT_MESSAGE_CHARS), {
+          tier,
+          systemInstruction: systemPrompt,
+          history: mapHistoryToGemini(input.history),
+          functionDeclarations: BOT_FUNCTION_DECLARATIONS,
+          allowedToolNames: allowedTools,
+          maxTokens: 2048,
+          toolChoice,
+          onToolCall: async (name, args) => runTool(name, args),
+        });
+        text = chat.text;
+        toolsUsed.push(...chat.toolsUsed);
+        modelToolNames = [...chat.toolsUsed];
+      } catch (error) {
+        if (!isGeminiQuotaError(error) || intent !== 'query') throw error;
+      }
 
       let assistantText = text;
 
@@ -185,24 +220,36 @@ export async function processInternalAiChatMessage(input: {
       ) {
         const legacy = parseLegacyActionJson(assistantText);
         if (legacy?.tool) {
-          writeAttempted = true;
           try {
-            const out = await executeBotTool(legacy.tool, legacy.args, {
-              userId: input.userId,
-              financialContext: input.financialContext,
-              source: input.source ?? 'web',
-            });
-            if (out.executed?.length) executed.push(...out.executed);
-            if (out.response?.success === true || out.executed?.length) successfulWrites.add(legacy.tool);
-            else failedWrites.push(String(out.response?.error || 'No se pudo completar la operación.'));
+            await runTool(legacy.tool, legacy.args);
             toolsUsed.push(legacy.tool);
-            assistantText = ''; // usamos el resumen real de `executed`
+            assistantText = '';
           } catch (error) {
             throw new AmbiguousPlanWorkError(error);
           }
         } else if (legacy) {
-          assistantText = legacy.response; // acción sin escritura: mostrar solo el texto
+          assistantText = legacy.response;
         }
+      }
+
+      if (
+        executed.length === 0 &&
+        successfulWrites.size === 0 &&
+        intent === 'write' &&
+        looksLikeWriteFollowUp(messageText, input.history)
+      ) {
+        const filled = completeFollowUpWriteArgs(messageText, input.history, listedAccounts);
+        if (filled && typeof filled.amount === 'number') {
+          await runTool('create_transaction', filled);
+          if (!toolsUsed.includes('create_transaction')) toolsUsed.push('create_transaction');
+          assistantText = '';
+        }
+      }
+
+      if (intent === 'query' && !usedReadTool(toolsUsed)) {
+        const query = parseSpendingQuery(messageText);
+        await runTool('get_spending', query);
+        if (!toolsUsed.includes('get_spending')) toolsUsed.push('get_spending');
       }
 
       const didWrite = executed.length > 0 || successfulWrites.size > 0;
@@ -215,10 +262,13 @@ export async function processInternalAiChatMessage(input: {
       if (pendingConfirm) {
         message = stripInternalHistoryMarkers(pendingConfirm.preview);
       } else if (didWrite) {
-        // User-facing confirmation comes from the tool/ledger result, never model prose.
         message = ledgerSummary || 'Listo.';
       } else if (failedWrites.length) {
         message = failedWrites.map(stripInternalHistoryMarkers).join('\n');
+      } else if (usedReadTool(modelToolNames) && cleanedModelText && !claimsUnverifiedWrite(cleanedModelText)) {
+        message = cleanedModelText;
+      } else if (spendingReply) {
+        message = spendingReply;
       } else if (claimsUnverifiedWrite(cleanedModelText)) {
         message = HALLUCINATED_WRITE_REPLY;
       } else if (looksLikeLedgerQuery(messageText) && !usedReadTool(toolsUsed)) {

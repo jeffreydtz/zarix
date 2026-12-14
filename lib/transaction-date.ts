@@ -240,8 +240,18 @@ export function parseBotTransactionDateInput(raw: unknown): string | undefined {
   if (civilPrefix && !isCivilYmd(civilPrefix[1])) return undefined;
 
   const d = new Date(s);
-  if (!Number.isNaN(d.getTime())) {
-    return d.toISOString();
+  if (Number.isNaN(d.getTime())) return undefined;
+  // Date-only values often arrive as UTC midnight (`2026-12-14T00:00:00.000Z`),
+  // which is 21:00 the previous day in America/Argentina/Cordoba. Treat that
+  // as the named civil day and store noon UTC so Córdoba still shows that date.
+  if (
+    d.getUTCHours() === 0 &&
+    d.getUTCMinutes() === 0 &&
+    d.getUTCSeconds() === 0 &&
+    d.getUTCMilliseconds() === 0
+  ) {
+    const ymd = `${d.getUTCFullYear()}-${pad2(d.getUTCMonth() + 1)}-${pad2(d.getUTCDate())}`;
+    return isCivilYmd(ymd) ? calendarDateToUtcNoonIso(ymd) : undefined;
   }
-  return undefined;
+  return d.toISOString();
 }

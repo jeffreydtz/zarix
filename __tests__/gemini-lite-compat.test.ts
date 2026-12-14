@@ -31,6 +31,19 @@ describe('cheap Gemini model request config', () => {
     }
   });
 
+  it('sends functionCallingConfig ANY on write intents so lite models must call a tool', () => {
+    const config = buildGeminiGenerateConfig({
+      model: 'gemini-2.5-flash-lite',
+      maxTokens: 2048,
+      temperature: 0.3,
+      tools: geminiFunctionDeclarations(),
+      toolChoice: { mode: 'ANY', allowedFunctionNames: ['create_transaction'] },
+    });
+    expect(config.toolConfig).toEqual({
+      functionCallingConfig: { mode: 'ANY', allowedFunctionNames: ['create_transaction'] },
+    });
+  });
+
   it('keeps temperature on 2.5-flash-lite and disables thinking so tool rounds are not truncated', () => {
     const config = buildGeminiGenerateConfig({
       model: 'gemini-2.5-flash-lite',

@@ -1,7 +1,16 @@
 import { AmbiguousFinancialMutationError } from '@/lib/financial-mutation-error';
-import { GoogleGenAI, ThinkingLevel, type Content, type FunctionDeclaration, type GenerateContentConfig, type Part } from '@google/genai';
+import {
+  FunctionCallingConfigMode,
+  GoogleGenAI,
+  ThinkingLevel,
+  type Content,
+  type FunctionDeclaration,
+  type GenerateContentConfig,
+  type Part,
+} from '@google/genai';
 import type { GeminiFunctionDeclaration } from '@/lib/ai/registry/gemini';
 import { coerceToolAmount, normalizeRegistryToolArgs } from '@/lib/ai/registry/normalize-args';
+import type { GeminiToolChoice } from '@/lib/ai/follow-up-write';
 
 function liteModelName(): string {
   return process.env.GEMINI_MODEL_LITE || 'gemini-2.5-flash-lite';
@@ -72,6 +81,7 @@ export function buildGeminiGenerateConfig(input: {
   responseSchema?: Record<string, unknown>;
   systemInstruction?: string;
   tools?: GeminiFunctionDeclaration[];
+  toolChoice?: GeminiToolChoice;
 }): GenerateContentConfig {
   const config: GenerateContentConfig = {
     maxOutputTokens: input.maxTokens,
@@ -95,6 +105,22 @@ export function buildGeminiGenerateConfig(input: {
   if (input.systemInstruction) config.systemInstruction = input.systemInstruction;
   if (input.tools?.length) {
     config.tools = [{ functionDeclarations: input.tools as FunctionDeclaration[] }];
+    if (input.toolChoice) {
+      const mode =
+        input.toolChoice.mode === 'ANY'
+          ? FunctionCallingConfigMode.ANY
+          : input.toolChoice.mode === 'NONE'
+            ? FunctionCallingConfigMode.NONE
+            : FunctionCallingConfigMode.AUTO;
+      config.toolConfig = {
+        functionCallingConfig: {
+          mode,
+          ...(input.toolChoice.allowedFunctionNames?.length
+            ? { allowedFunctionNames: input.toolChoice.allowedFunctionNames }
+            : {}),
+        },
+      };
+    }
   }
 
   return config;
@@ -151,6 +177,14 @@ export function summarizeGeminiError(
   const message = [google?.[1], reason].filter(Boolean).join(': ').slice(0, 240);
   return { message: message || 'provider_error', status, model: taggedModel };
 }
+
+export function isGeminiQuotaError(error: unknown): boolean {
+  const summary = summarizeGeminiError(error);
+  return summary.status === 429 || /RESOURCE_EXHAUSTED/i.test(summary.message);
+}
+
+export const GEMINI_QUOTA_USER_REPLY =
+  'Google se quedó sin cupo del modelo en este minuto. Reintentá en un rato.';
 
 function tagErrorModel(error: unknown, model: string): void {
   if (error && typeof error === 'object' && !('model' in error)) {
@@ -331,6 +365,7 @@ export class GeminiClient {
       onToolCall: (name: string, args: Record<string, unknown>) => Promise<Record<string, unknown>>;
       maxTokens?: number;
       maxRounds?: number;
+      toolChoice?: GeminiToolChoice;
     }
   ): Promise<{ text: string; toolsUsed: string[] }> {
     const {
@@ -342,10 +377,19 @@ export class GeminiClient {
       onToolCall,
       maxTokens = 2048,
       maxRounds = 8,
+      toolChoice,
     } = options;
 
     const model = modelNameForTier(tier);
     const config = buildGeminiGenerateConfig({
+      model,
+      maxTokens,
+      temperature: 0.3,
+      systemInstruction,
+      tools: functionDeclarations,
+      toolChoice,
+    });
+    const followupConfig = buildGeminiGenerateConfig({
       model,
       maxTokens,
       temperature: 0.3,
@@ -398,7 +442,7 @@ export class GeminiClient {
 
         contents.push({ role: 'user', parts: responseParts });
         signal.throwIfAborted();
-        result = await this.generate(model, contents, config, signal);
+        result = await this.generate(model, contents, followupConfig, signal);
       }
 
       const leftover = result.functionCalls;
