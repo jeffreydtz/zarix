@@ -1,6 +1,7 @@
 import { AmbiguousFinancialMutationError } from '@/lib/financial-mutation-error';
 import { GoogleGenAI, ThinkingLevel, type Content, type FunctionDeclaration, type GenerateContentConfig, type Part } from '@google/genai';
 import type { GeminiFunctionDeclaration } from '@/lib/ai/registry/gemini';
+import { coerceToolAmount, normalizeRegistryToolArgs } from '@/lib/ai/registry/normalize-args';
 
 function liteModelName(): string {
   return process.env.GEMINI_MODEL_LITE || 'gemini-2.5-flash-lite';
@@ -172,22 +173,15 @@ function coerceToolArgs(args: unknown): Record<string, unknown> {
     obj = { ...(args as Record<string, unknown>) };
   }
 
-  const coerceNumber = (value: unknown): unknown => {
-    if (typeof value === 'string' && value.trim() !== '' && Number.isFinite(Number(value))) {
-      return Number(value);
-    }
-    return value;
-  };
-
   for (const key of ['amount', 'limit', 'installments']) {
-    if (key in obj) obj[key] = coerceNumber(obj[key]);
+    if (key in obj) obj[key] = coerceToolAmount(obj[key]);
   }
   if (Array.isArray(obj.transactions)) {
     obj.transactions = obj.transactions.map((item) => {
       if (!item || typeof item !== 'object' || Array.isArray(item)) return item;
       const tx = { ...(item as Record<string, unknown>) };
-      if ('amount' in tx) tx.amount = coerceNumber(tx.amount);
-      if ('installments' in tx) tx.installments = coerceNumber(tx.installments);
+      if ('amount' in tx) tx.amount = coerceToolAmount(tx.amount);
+      if ('installments' in tx) tx.installments = coerceToolAmount(tx.installments);
       return tx;
     });
   }
@@ -386,7 +380,7 @@ export class GeminiClient {
             toolResult = { error: 'Herramienta no permitida.' };
           } else {
             try {
-              toolResult = await onToolCall(name, coerceToolArgs(call.args));
+              toolResult = await onToolCall(name, normalizeRegistryToolArgs(name, coerceToolArgs(call.args)));
             } catch (e) {
               if (e instanceof AmbiguousFinancialMutationError) throw e;
               console.error('[gemini] tool error', name, summarizeGeminiError(e, model));
