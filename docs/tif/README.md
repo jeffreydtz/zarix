@@ -1,4 +1,4 @@
-> **Referencia histórica.** La entrega vigente y sus cuatro CU se encuentran en [v2.13](../tif/v2.13/README.md). Este catálogo y sus resultados conservan el contexto anterior.
+> **Referencia histórica.** El documento TIF vigente está en [Zarix_TIF_Jeffrey_Dietz.docx](Zarix_TIF_Jeffrey_Dietz.docx); las fuentes de diagramas actuales están en [v2.28](v2.28/README.md). Este catálogo ICONIX de agosto se conserva porque v2.28 cita `diagrams/fig14_integraciones.puml`.
 
 # TIF UAI 2026 — Diagramas ICONIX de Zarix
 

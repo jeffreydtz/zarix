@@ -1,7 +1,5 @@
 # Zarix
 
-Estado técnico del 09/10/2026: [correcciones, evidencia y bloqueos de verificación aislada](docs/tif/v2.13/VERIFICACION-TECNICA-20261009.md). Entrega parcial en borrador; la aceptación UI/API/Auth y proveedores reales sigue pendiente.
-
 Zarix es una app de finanzas personales para uso individual, enfocada en Argentina.
 
 > Control simple, rapido y visual de tu dinero en un solo lugar.
@@ -18,7 +16,6 @@ Zarix es una app de finanzas personales para uso individual, enfocada en Argenti
 - [CI](#ci)
 - [Buenas practicas de seguridad](#buenas-practicas-de-seguridad)
 - [FAQ](#faq)
-- [Auditoria y handoff](#auditoria-y-handoff)
 
 ## Que es Zarix
 
@@ -157,7 +154,7 @@ sin valores reales). Copia ese archivo a `.env.local` y completa los valores.
 
 **Produccion:** `NEXT_PUBLIC_APP_URL` tiene que ser la origin publica (hoy
 `https://zarix-phi.vercel.app`). Sin ella, `/auth/callback` falla y los metadatos
-OG apuntan a localhost. Ver `docs/AUDIT.md`.
+OG apuntan a localhost.
 
 Grupos:
 
@@ -246,12 +243,6 @@ Sí, podés exportar transacciones y cinco tablas de datos personales. Esa expor
 ### Tiene soporte para inversiones?
 Si, incluye portafolio y seguimiento de rendimiento.
 
-## Auditoria y handoff
-
-- [`docs/AUDIT.md`](./docs/AUDIT.md) — arquitectura, que anda en prod vs que esta roto, P0/P1/P2, slice recomendado.
-- [`docs/HANDOFF.md`](./docs/HANDOFF.md) — como seguir (env, mapa de codigo, Definition of Done del slice Trust).
-
-
 ## Trabajo Final de Ingeniería
 
-El plan v2.13 y la evidencia de esta revisión están en [docs/tif/v2.13](docs/tif/v2.13/README.md). El alcance académico final tiene exactamente cuatro casos de uso; los diagramas y resultados anteriores conservan su carácter histórico.
+El documento TIF vigente está en [docs/tif/Zarix_TIF_Jeffrey_Dietz.docx](docs/tif/Zarix_TIF_Jeffrey_Dietz.docx). Las fuentes de diagramas actuales están en [docs/tif/v2.28](docs/tif/v2.28/README.md). Las figuras v2.13 que v2.28 todavía cita están en [docs/tif/v2.13](docs/tif/v2.13/README.md). El alcance académico final tiene exactamente cuatro casos de uso.
