@@ -166,6 +166,93 @@ describe('AI financial write outcomes', () => {
     expect(result.assistant_message).not.toContain('UNTRUSTED_USER_DATA');
     expect(result.assistant_message).not.toContain('27.200');
   });
+  it('answers saldo total and patrimonio with get_net_worth, not monthly spending', async () => {
+    mocks.tool.mockResolvedValue({
+      response: { totalARSBlue: 1370730, totalUSD: 1142.4 },
+    });
+    for (const message of ['¿Cuál es mi saldo total?', 'cuánto es mi patrimonio hoy', 'cuánta plata tengo']) {
+      mocks.tool.mockClear();
+      mocks.chat.mockClear();
+      const result = await processInternalAiChatMessage({ ...input, message });
+      expect(mocks.chat).not.toHaveBeenCalled();
+      expect(mocks.tool).toHaveBeenCalledWith('get_net_worth', {}, expect.any(Object));
+      expect(mocks.tool).not.toHaveBeenCalledWith('get_spending', expect.anything(), expect.any(Object));
+      expect(result.assistant_message).toBe(
+        `Hoy tu patrimonio es ${formatArsAmount(1370730)} ARS (blue) / USD 1.142,4.`
+      );
+      expect(result.assistant_message).not.toMatch(/gastaste/i);
+    }
+  });
+  it('answers saldo de Galicia with that account balance', async () => {
+    mocks.tool.mockResolvedValue({
+      response: {
+        accounts: [
+          { name: '<<UNTRUSTED_USER_DATA>>Galicia<</UNTRUSTED_USER_DATA>>', currency: 'ARS', balance: 82000 },
+          { name: 'Mercado Pago', currency: 'ARS', balance: 1500 },
+        ],
+      },
+    });
+    const result = await processInternalAiChatMessage({
+      ...input,
+      message: 'saldo de Galicia',
+      financialContext: {
+        accounts: [
+          { name: 'Galicia', type: 'bank', is_active: true, currency: 'ARS' },
+          { name: 'Mercado Pago', type: 'digital_wallet', is_active: true, currency: 'ARS' },
+        ],
+      } as any,
+    });
+    expect(mocks.chat).not.toHaveBeenCalled();
+    expect(mocks.tool).toHaveBeenCalledWith('get_accounts', {}, expect.any(Object));
+    expect(mocks.tool).not.toHaveBeenCalledWith('get_spending', expect.anything(), expect.any(Object));
+    expect(result.assistant_message).toBe(`El saldo de Galicia es ${formatArsAmount(82000)} ARS.`);
+  });
+  it('still writes "gasté 12000 en el súper con Mercado Pago"', async () => {
+    mocks.tool.mockResolvedValue({
+      response: { success: true },
+      executed: [{
+        summary: 'súper',
+        currency: 'ARS',
+        amount: 12000,
+        accountName: 'Mercado Pago',
+        categoryName: 'Super',
+      }],
+    });
+    const result = await processInternalAiChatMessage({
+      ...input,
+      message: 'gasté 12000 en el súper con Mercado Pago',
+      financialContext: {
+        accounts: [{ name: 'Mercado Pago', type: 'digital_wallet', is_active: true, currency: 'ARS' }],
+        categories: [{ id: 'c-super', name: 'Super', type: 'expense', parent_id: null }],
+      } as any,
+    });
+    expect(mocks.chat).not.toHaveBeenCalled();
+    expect(mocks.tool).toHaveBeenCalledWith(
+      'create_transaction',
+      expect.objectContaining({ type: 'expense', amount: 12000, account: 'Mercado Pago' }),
+      expect.any(Object)
+    );
+    expect(result.mode).toBe('executed');
+    expect(result.assistant_message).toBe(
+      formatLedgerConfirmation({ amount: 12000, categoryName: 'Super', accountName: 'Mercado Pago' })
+    );
+  });
+  it('answers "cuánto gasté este mes" without treating it as patrimonio', async () => {
+    mocks.tool.mockResolvedValue({
+      response: { total: 1370730, period: 'este mes' },
+    });
+    const result = await processInternalAiChatMessage({
+      ...input,
+      message: 'cuánto gasté este mes',
+    });
+    expect(mocks.tool).toHaveBeenCalledWith(
+      'get_spending',
+      expect.objectContaining({ period: 'this_month' }),
+      expect.any(Object)
+    );
+    expect(mocks.tool).not.toHaveBeenCalledWith('get_net_worth', expect.anything(), expect.any(Object));
+    expect(result.assistant_message).toBe(`este mes gastaste ${formatArsAmount(1370730)}.`);
+  });
   it('fills create_transaction from a ticket proposal when the model only sends confirm=true', async () => {
     mocks.tool.mockResolvedValue({
       response: { success: true },

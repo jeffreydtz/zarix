@@ -15,10 +15,13 @@ import {
 } from '@/lib/ai/chat-guardrails';
 import {
   completeFollowUpWriteArgs,
+  formatAccountBalanceReply,
+  formatNetWorthReply,
   formatSpendingReply,
   inferChatToolIntent,
   isOrdinalAccountMessage,
   looksLikeWriteFollowUp,
+  parseLedgerRead,
   parseSpendingQuery,
   resolveFastPathWrite,
   resolveListedAccount,
@@ -188,8 +191,13 @@ export async function processInternalAiChatMessage(input: {
           if (out.response?.success === true || out.executed?.length) successfulWrites.add(name);
           else if (!out.response?.needs_confirm) failedWrites.push(String(out.response?.error || 'No se pudo completar la operación.'));
         }
-        if (name === 'get_spending' && out.response && typeof out.response === 'object') {
-          spendingReply = formatSpendingReply(out.response as Record<string, unknown>, formatArsAmount);
+        if (out.response && typeof out.response === 'object') {
+          const payload = out.response as Record<string, unknown>;
+          if (name === 'get_spending') {
+            spendingReply = formatSpendingReply(payload, formatArsAmount);
+          } else if (name === 'get_net_worth') {
+            spendingReply = formatNetWorthReply(payload, formatArsAmount);
+          }
         }
         return out.response;
       };
@@ -198,6 +206,34 @@ export async function processInternalAiChatMessage(input: {
       const toolsUsed: string[] = [];
       let modelToolNames: string[] = [];
       let leftoverPending: Record<string, unknown> | null = null;
+
+      const fulfillLedgerQuery = async () => {
+        leftoverPending = null;
+        const read = parseLedgerRead(messageText) ?? {
+          kind: 'spending' as const,
+          ...parseSpendingQuery(messageText),
+        };
+        if (read.kind === 'net_worth') {
+          await runTool('get_net_worth', {});
+          if (!toolsUsed.includes('get_net_worth')) toolsUsed.push('get_net_worth');
+          return;
+        }
+        if (read.kind === 'account') {
+          const response = await runTool('get_accounts', {});
+          if (!toolsUsed.includes('get_accounts')) toolsUsed.push('get_accounts');
+          if (response && typeof response === 'object') {
+            spendingReply = formatAccountBalanceReply(
+              response as Record<string, unknown>,
+              read.mention,
+              listedAccounts,
+              formatArsAmount
+            );
+          }
+          return;
+        }
+        await runTool('get_spending', { category: read.category, period: read.period });
+        if (!toolsUsed.includes('get_spending')) toolsUsed.push('get_spending');
+      };
       if (pendingResolved.kind === 'ask_account') {
         const message = stripUntrustedWrappers(pendingResolved.message);
         return {
@@ -232,10 +268,7 @@ export async function processInternalAiChatMessage(input: {
       if (pendingResolved.kind === 'write') {
         leftoverPending = null;
       } else if (intent === 'query') {
-        leftoverPending = null;
-        const query = parseSpendingQuery(messageText);
-        await runTool('get_spending', query);
-        if (!toolsUsed.includes('get_spending')) toolsUsed.push('get_spending');
+        await fulfillLedgerQuery();
       } else if (filledWrite?.kind === 'write' && typeof filledWrite.args.amount === 'number') {
         leftoverPending = null;
         await runTool('create_transaction', filledWrite.args);
@@ -315,9 +348,7 @@ export async function processInternalAiChatMessage(input: {
       }
 
       if (intent === 'query' && !usedReadTool(toolsUsed)) {
-        const query = parseSpendingQuery(messageText);
-        await runTool('get_spending', query);
-        if (!toolsUsed.includes('get_spending')) toolsUsed.push('get_spending');
+        await fulfillLedgerQuery();
       }
 
       const didWrite = executed.length > 0 || successfulWrites.size > 0;

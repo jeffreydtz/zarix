@@ -18,6 +18,32 @@ export type FastPathWriteResult =
 
 export type ChatToolIntent = 'write' | 'query' | 'none';
 
+export type LedgerReadQuery =
+  | { kind: 'spending'; category?: string; period?: string }
+  | { kind: 'net_worth' }
+  | { kind: 'account'; mention: string };
+
+const SPENDING_QUERY_RE =
+  /\bcuant[oa]s?\s+gaste\b|\b(gastamos|gastaste|gastos|presupuesto)\b|en que se me va|\bque (cargue|gaste)\b|ultimos (gastos|movimientos)/;
+
+const NET_WORTH_QUERY_RE =
+  /\b(patrimonio|saldos?|balance)\b|\b(plata|dinero|guita|pesos)\b.+\b(tengo|tenes|tiene|hay)\b|\bcuant[oa]s?\s+(tengo|hay|me queda)\b/;
+
+const NET_WORTH_ACCOUNT_STOPWORDS = new Set([
+  'total',
+  'hoy',
+  'actual',
+  'neto',
+  'general',
+  'disponible',
+  'liquido',
+  'todo',
+  'todos',
+  'ahora',
+  'cuenta',
+  'cuentas',
+]);
+
 export type GeminiToolChoice = {
   mode: 'AUTO' | 'ANY' | 'NONE';
   allowedFunctionNames?: string[];
@@ -202,9 +228,55 @@ export function inferChatToolIntent(
   message: string,
   history?: Array<{ role?: string; text?: string }>
 ): ChatToolIntent {
-  if (looksLikeLedgerQuery(message)) return 'query';
   if (looksLikeNewExpense(message) || looksLikeWriteFollowUp(message, history)) return 'write';
+  if (parseLedgerRead(message) || looksLikeLedgerQuery(message)) return 'query';
   return 'none';
+}
+
+function stripQueryTail(value: string): string {
+  return value
+    .replace(/[.!?,;:¿¡]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function extractBalanceAccountMention(message: string): string | null {
+  const raw = stripQueryTail(String(message || ''));
+  if (!raw) return null;
+  const match =
+    raw.match(
+      /(?:saldo|balance)\s+(?:de(?:l)?|en)\s+(?:la\s+cuenta\s+|mi\s+cuenta\s+|la\s+|el\s+|mi\s+|mis\s+)?(.+)$/i
+    ) ||
+    raw.match(
+      /cu[aá]nt[oa]s?\s+(?:plata|dinero|guita\s+)?(?:tengo|hay|me queda)\s+en\s+(?:la\s+cuenta\s+|la\s+|el\s+|mi\s+)?(.+)$/i
+    );
+  const mention = stripQueryTail(match?.[1] || '');
+  if (!mention) return null;
+  const folded = foldKey(mention);
+  if (!folded || NET_WORTH_ACCOUNT_STOPWORDS.has(folded)) return null;
+  return mention;
+}
+
+/**
+ * Deterministic read routing for cheap Gemini flash-lite: spending vs
+ * patrimonio/saldo total vs saldo de una cuenta, without asking the model.
+ */
+export function parseLedgerRead(message: string): LedgerReadQuery | null {
+  const raw = String(message || '').trim();
+  if (!raw) return null;
+  const folded = foldKey(raw);
+  if (!folded) return null;
+
+  if (SPENDING_QUERY_RE.test(folded)) {
+    return { kind: 'spending', ...parseSpendingQuery(raw) };
+  }
+
+  const mention = extractBalanceAccountMention(raw);
+  if (mention) return { kind: 'account', mention };
+
+  if (NET_WORTH_QUERY_RE.test(folded)) return { kind: 'net_worth' };
+  if (looksLikeLedgerQuery(raw)) return { kind: 'spending', ...parseSpendingQuery(raw) };
+  return null;
 }
 
 export function toolChoiceForIntent(
@@ -350,4 +422,70 @@ export function formatSpendingReply(
   const category = stripUntrustedWrappers(typeof response.category === 'string' ? response.category : '');
   if (category) return `En ${category} ${period} gastaste ${amount}.`;
   return `${period} gastaste ${amount}.`;
+}
+
+function formatUsdAmount(amount: number): string {
+  return Number(amount).toLocaleString('es-AR', { maximumFractionDigits: 2 });
+}
+
+/** Same liquid totals the dashboard hero uses (ARS blue + USD). */
+export function formatNetWorthReply(
+  response: Record<string, unknown>,
+  formatAmount: (n: number) => string
+): string {
+  if (response.fxUnavailable) {
+    return 'No pude armar el patrimonio hoy porque faltan cotizaciones. Pedime el saldo de una cuenta.';
+  }
+  const ars = Number(response.totalARSBlue);
+  const usd = Number(response.totalUSD);
+  const parts: string[] = [];
+  if (Number.isFinite(ars)) parts.push(`${formatAmount(ars)} ARS (blue)`);
+  if (Number.isFinite(usd)) parts.push(`USD ${formatUsdAmount(usd)}`);
+  if (!parts.length) {
+    return 'No pude armar el patrimonio hoy porque faltan cotizaciones. Pedime el saldo de una cuenta.';
+  }
+  return `Hoy tu patrimonio es ${parts.join(' / ')}.`;
+}
+
+export function formatAccountBalanceReply(
+  response: Record<string, unknown>,
+  mention: string,
+  accounts: FastPathAccount[] | undefined,
+  formatAmount: (n: number) => string
+): string {
+  const rows = Array.isArray(response.accounts) ? response.accounts : [];
+  const toolAccounts = rows
+    .filter((row): row is Record<string, unknown> => Boolean(row) && typeof row === 'object')
+    .map((row) => ({
+      name: stripUntrustedWrappers(String(row.name || '')),
+      currency: String(row.currency || 'ARS'),
+      balance: Number(row.balance),
+    }))
+    .filter((row) => row.name);
+
+  const resolved = resolveAccountMention(mention, [
+    ...(accounts || []),
+    ...toolAccounts.map((row) => ({ name: row.name })),
+  ]);
+  if (resolved.kind === 'ambiguous') {
+    return `¿De qué cuenta querés el saldo? Tenés: ${resolved.names.join(', ')}.`;
+  }
+
+  const want = resolved.kind === 'unique' ? foldKey(resolved.name) : foldKey(mention);
+  const hit =
+    toolAccounts.find((row) => foldKey(row.name) === want) ||
+    toolAccounts.find((row) => {
+      const name = foldKey(row.name);
+      return Boolean(want) && (name.includes(want) || want.includes(name));
+    });
+
+  if (!hit) {
+    const listed = toolAccounts.map((row) => row.name).slice(0, 6);
+    return listed.length
+      ? `No encontré esa cuenta. Tenés: ${listed.join(', ')}.`
+      : 'No encontré cuentas activas.';
+  }
+
+  const amount = formatAmount(Number.isFinite(hit.balance) ? hit.balance : 0);
+  return `El saldo de ${hit.name} es ${amount} ${hit.currency}.`;
 }
