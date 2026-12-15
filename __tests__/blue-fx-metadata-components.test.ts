@@ -55,7 +55,7 @@ describe('RF02/RF03 rendered blue provenance (SSR, browser acceptance is separat
     }));
     expect(html).toContain('Tramo USD/ARS (otros cruces no incluidos)');
   });
-  it('keeps account and portfolio references separate when the aggregate uses different samples', () => {
+  it('shows one plain blue-rate line on the patrimonio hero, without source jargon', () => {
     const html = renderToStaticMarkup(createElement(NetWorthHero, {
       now: {
         liquidUSD: 100, investmentsUSD: 100, totalUSD: 200, totalARSBlue: 270000, blueRate: 1400,
@@ -65,13 +65,16 @@ describe('RF02/RF03 rendered blue provenance (SSR, browser acceptance is separat
         ],
       }, history: [], inflacion: [],
     }));
-    expect(html).toContain('Cuentas · tramo USD/ARS');
-    expect(html).toContain('Posiciones · tramo USD/ARS');
-    expect(html).toContain('1 USD = ARS 1.300,00');
-    expect(html).toContain('1 USD = ARS 1.400,00');
-    expect(html).toContain('Fuente: criptoya');
-    expect(html).toContain('Cotización guardada');
-    expect(html).toContain('Cada componente conserva su referencia');
-    expect(html).toContain('el historial no conserva la fuente ni la fecha de la cotización');
+    expect(html).toContain('Dólar usado: blue a $1.400');
+    expect(html).toContain('title="Cotización blue venta. Referencia indicativa."');
+    expect(html).not.toContain('tramo');
+    expect(html).not.toContain('criptoya');
+    expect(html).not.toContain('UTC');
+    expect(html).not.toContain('Cuentas ·');
+    expect(html).not.toContain('Posiciones ·');
+    expect(html).not.toContain('cruces');
+    expect(html).not.toContain('historial');
+    expect(html).not.toContain('1 USD = ARS');
+    expect(html).not.toContain('Fuente:');
   });
 });

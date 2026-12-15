@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { animate } from 'framer-motion';
 import { subDays } from 'date-fns';
+import { Info } from 'lucide-react';
 import { Area, AreaChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import FxStatusBanner from '@/components/ui/FxStatusBanner';
 import Amount from '@/components/ui/Amount';
@@ -12,7 +13,6 @@ import { usePrivacy, PRIVACY_MASK } from '@/lib/hooks/use-privacy';
 import { deflatorToToday, type InflacionMes } from '@/lib/services/inflacion';
 import type { NetWorthNow, NetWorthPoint } from '@/lib/services/net-worth';
 import { comparableLiquidArsBlue, comparableLiquidUsd } from '@/lib/services/liquid-net-worth';
-import BlueFxReferenceDetails from '@/components/ui/BlueFxReferenceDetails';
 import type { PresentationCurrency } from '@/lib/presentation-preferences';
 
 type ViewMode = 'ars' | 'usd' | 'real';
@@ -81,6 +81,16 @@ function formatMoney(value: number, currency: Currency): string {
   const decimals = moneyDecimals(value, currency);
   return `${symbol} ${value.toLocaleString('es-AR', { minimumFractionDigits: decimals, maximumFractionDigits: decimals })}`;
 }
+
+function formatBlueRatePesos(rate: number): string {
+  const decimals = Number.isInteger(rate) ? 0 : 2;
+  return `$${rate.toLocaleString('es-AR', {
+    minimumFractionDigits: decimals,
+    maximumFractionDigits: decimals,
+  })}`;
+}
+
+const BLUE_RATE_HINT = 'Cotización blue venta. Referencia indicativa.';
 
 function EyeIcon({ className }: { className?: string }) {
   return (
@@ -223,6 +233,8 @@ export default function NetWorthHero({ now, history, inflacion, baseCurrency = '
   );
 
   const hasChart = history.length >= 2;
+  const blueRateForLabel =
+    !now.fxUnavailable && now.blueRate != null && now.blueRate > 0 ? now.blueRate : null;
 
   return (
     <section className="card space-y-5">
@@ -333,15 +345,15 @@ export default function NetWorthHero({ now, history, inflacion, baseCurrency = '
 
         </>}
 
-        <div className="mt-2 space-y-1 text-xs text-muted-foreground">
-          {now.blueReferences?.length ? now.blueReferences.map(({ component, reference }, index) => (
-            <BlueFxReferenceDetails key={`${component}-${index}`} reference={reference}
-              label={component === 'accounts' ? 'Cuentas · tramo USD/ARS' : 'Posiciones · tramo USD/ARS'} />
-          )) : <BlueFxReferenceDetails />}
-          {now.blueReferences && now.blueReferences.length > 1 ? (
-            <p>Cada componente conserva su referencia. Los cruces de otras monedas no están incluidos; el historial no conserva la fuente ni la fecha de la cotización.</p>
-          ) : null}
-        </div>
+        {blueRateForLabel != null && (
+          <p className="mt-2 inline-flex items-center gap-1 text-xs text-muted-foreground">
+            Dólar usado: blue a {formatBlueRatePesos(blueRateForLabel)}
+            <span className="inline-flex" title={BLUE_RATE_HINT}>
+              <Info className="h-3.5 w-3.5" aria-hidden="true" />
+              <span className="sr-only">{BLUE_RATE_HINT}</span>
+            </span>
+          </p>
+        )}
 
         {delta && (
           <p
