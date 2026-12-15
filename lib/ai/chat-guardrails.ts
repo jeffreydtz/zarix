@@ -10,7 +10,7 @@ const WRITE_CLAIM_RE =
   /(?:registr[eé]|anot[eé]|cargu[eé]|guard[eé])(?=\s|$|[.,!?:])|ya est[aá] (en el libro|anotad|registrad)|queda registrad|lo dej[eé] cargad/i;
 
 const LEDGER_QUERY_RE =
-  /cu[aá]nto\s+(gast|tengo|hay|me queda)|cu[aá]nt[oa]s?\s+(plata|dinero|guita)|en qu[eé]\s+se me va|c[oó]mo\s+(va|voy|est[aá]n?\s+(mi |el )?(presupuesto|cartera|patrimonio|mes))|mostr(ame|á)\s+(mis )?(gastos|movimientos|últimos)|presupuesto|cartera|patrimonio|saldos?\b|cotizaci|a c[oó]mo est[aá]|qu[eé]\s+(cargu[eé]|gast[eé])/i;
+  /cu[aá]nto\s+(gast|tengo|hay|me queda)|cu[aá]nt[oa]s?\s+(plata|dinero|guita)|en qu[eé]\s+se me va|c[oó]mo\s+(va|voy|vengo|ando|est[aá]n?\s+(mi |el )?(presupuesto|cartera|patrimonio|mes))|mostr(ame|á)\s+(mis )?(gastos|movimientos|últimos)|presupuesto|cartera|patrimonio|saldos?\b|cotizaci|a c[oó]mo est[aá]|qu[eé]\s+(cargu[eé]|gast[eé])|\bresumen(\s+(del|de este|mensual))?(\s+mes)?\b/i;
 
 export const READ_TOOL_NAMES: ReadonlySet<string> = new Set([
   'get_spending',
@@ -28,6 +28,16 @@ export const HALLUCINATED_WRITE_REPLY =
 
 export const MISSING_READ_TOOL_REPLY =
   'No consulté tus datos en este turno. Preguntame de nuevo, por ejemplo: "cuánto gasté en comida este mes".';
+
+export const UNRECOGNIZED_REPLY =
+  'No te entendí. Podés preguntarme "cuánto gasté este mes", "cómo vengo este mes" o "cuál es mi saldo", o cargar un gasto así: "gasté 5000 en el súper".';
+
+const GENERIC_ACK_RE = /^(listo|ok|okay|dale|va|hecho)[\s!.]*$/i;
+
+/** Bare "Listo." / "ok" with no action — never a real answer. */
+export function isGenericAck(text: string): boolean {
+  return GENERIC_ACK_RE.test(String(text || '').trim());
+}
 
 export function stripInternalHistoryMarkers(text: string): string {
   return stripUntrustedWrappers(

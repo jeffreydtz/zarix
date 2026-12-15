@@ -208,4 +208,13 @@ describe('resolvePendingDraftWrite', () => {
       args: expect.objectContaining({ account: 'TC Galicia Visa' }),
     });
   });
+
+  it('does not swallow unrelated or unrecognized replies as a confirm', () => {
+    expect(resolvePendingDraftWrite('que', draft, galicia)).toEqual({ kind: 'ignore' });
+    expect(resolvePendingDraftWrite('eh?', draft, galicia)).toEqual({ kind: 'ignore' });
+    expect(resolvePendingDraftWrite('¿cómo vengo este mes?', draft, galicia)).toEqual({ kind: 'ignore' });
+    expect(resolvePendingDraftWrite('cuánto gasté en salidas este mes?', draft, galicia)).toEqual({
+      kind: 'ignore',
+    });
+  });
 });

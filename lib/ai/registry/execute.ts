@@ -722,10 +722,18 @@ async function executeRegistryToolImpl(
           },
         };
       }
+      let income = 0;
+      try {
+        const incomeRows = await analyticsService.getCategoryBreakdown(userId, startYmd, endYmd, 'income');
+        income = round(incomeRows.reduce((s, c) => s + c.amount, 0));
+      } catch {
+        income = 0;
+      }
       return {
         response: {
           period: label,
           total: round(total),
+          income,
           top: breakdown.slice(0, 6).map((c) => ({
             category: asUntrustedData(c.name),
             amount: round(c.amount),

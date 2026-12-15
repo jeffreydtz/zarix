@@ -7,7 +7,13 @@ vi.mock('@/lib/ai/gemini', () => ({
 }));
 vi.mock('@/lib/ai/prompts', () => ({ buildBotSystemPrompt: () => 'fixture' }));
 vi.mock('@/lib/ai/bot-tools', () => ({
-  BOT_FUNCTION_DECLARATIONS: [{ name: 'create_transaction' }, { name: 'get_spending' }],
+  BOT_FUNCTION_DECLARATIONS: [
+    { name: 'create_transaction' },
+    { name: 'get_spending' },
+    { name: 'get_budget_status' },
+    { name: 'get_accounts' },
+    { name: 'get_net_worth' },
+  ],
   BOT_WRITE_TOOLS: new Set(['create_transaction']), executeBotTool: mocks.tool,
 }));
 vi.mock('@/lib/plans/service', async importOriginal => {
@@ -16,7 +22,7 @@ vi.mock('@/lib/plans/service', async importOriginal => {
 });
 import { processInternalAiChatMessage } from '@/lib/services/internal-ai-chat';
 import { AmbiguousPlanWorkError } from '@/lib/plans/service';
-import { formatArsAmount, formatLedgerConfirmation } from '@/lib/ai/chat-guardrails';
+import { formatArsAmount, formatLedgerConfirmation, UNRECOGNIZED_REPLY } from '@/lib/ai/chat-guardrails';
 const input = { userId: 'owner', message: 'fixture', requestKey: 'stable', financialContext: {} as any };
 beforeEach(() => {
   vi.clearAllMocks();
@@ -252,6 +258,160 @@ describe('AI financial write outcomes', () => {
     );
     expect(mocks.tool).not.toHaveBeenCalledWith('get_net_worth', expect.anything(), expect.any(Object));
     expect(result.assistant_message).toBe(`este mes gastaste ${formatArsAmount(1370730)}.`);
+  });
+  it('answers "¿cómo vengo este mes?" with a monthly summary, never Listo', async () => {
+    mocks.tool.mockImplementation(async (name, args) => {
+      if (name === 'get_spending' && args?.period === 'last_month') {
+        return { response: { total: 900000, period: 'el mes pasado', income: 1380000, top: [] } };
+      }
+      if (name === 'get_spending') {
+        return {
+          response: {
+            total: 1370730,
+            period: 'este mes',
+            income: 1500000,
+            top: [
+              { category: '<<UNTRUSTED_USER_DATA>>Alquiler<</UNTRUSTED_USER_DATA>>', amount: 410000 },
+              { category: 'Super', amount: 80000 },
+            ],
+          },
+        };
+      }
+      if (name === 'get_budget_status') {
+        return {
+          response: {
+            budgets: [{ category: 'Super', budget: 100000, spent: 80000, percentUsed: 80 }],
+          },
+        };
+      }
+      return { response: {} };
+    });
+    for (const message of ['¿cómo vengo este mes?', 'cómo voy', 'resumen del mes']) {
+      mocks.tool.mockClear();
+      mocks.chat.mockClear();
+      const result = await processInternalAiChatMessage({ ...input, message });
+      expect(mocks.chat).not.toHaveBeenCalled();
+      expect(mocks.tool).toHaveBeenCalledWith(
+        'get_spending',
+        { period: 'this_month' },
+        expect.any(Object)
+      );
+      expect(mocks.tool).toHaveBeenCalledWith(
+        'get_spending',
+        { period: 'last_month' },
+        expect.any(Object)
+      );
+      expect(mocks.tool).not.toHaveBeenCalledWith('get_net_worth', expect.anything(), expect.any(Object));
+      expect(result.assistant_message).toMatch(/Este mes gastaste/);
+      expect(result.assistant_message).toContain('Alquiler');
+      expect(result.assistant_message).toMatch(/Ingresos:/);
+      expect(result.assistant_message).not.toBe('Listo.');
+      expect(result.assistant_message).not.toContain('UNTRUSTED');
+      expect(result.pending_draft).toBeNull();
+    }
+  });
+  it('keeps category spending, saldo and expense writes on their existing paths', async () => {
+    mocks.tool.mockImplementation(async (name, args) => {
+      if (name === 'get_spending') {
+        return { response: { total: 235500, period: 'este mes', category: 'Salidas' } };
+      }
+      if (name === 'get_net_worth') {
+        return { response: { totalARSBlue: 1370730, totalUSD: 1142.4 } };
+      }
+      if (name === 'get_accounts') {
+        return {
+          response: {
+            accounts: [{ name: 'Galicia', currency: 'ARS', balance: 82000 }],
+          },
+        };
+      }
+      if (name === 'create_transaction') {
+        return {
+          response: { success: true },
+          executed: [{
+            summary: 'súper',
+            currency: 'ARS',
+            amount: 12000,
+            accountName: 'Mercado Pago',
+            categoryName: 'Super',
+          }],
+        };
+      }
+      return { response: {} };
+    });
+    const spending = await processInternalAiChatMessage({
+      ...input,
+      message: '¿cuánto gasté en salidas este mes?',
+    });
+    expect(mocks.chat).not.toHaveBeenCalled();
+    expect(mocks.tool).toHaveBeenCalledWith(
+      'get_spending',
+      expect.objectContaining({ category: 'salidas', period: 'this_month' }),
+      expect.any(Object)
+    );
+    expect(spending.assistant_message).toBe(`En Salidas este mes gastaste ${formatArsAmount(235500)}.`);
+
+    mocks.tool.mockClear();
+    mocks.chat.mockClear();
+    const net = await processInternalAiChatMessage({ ...input, message: '¿cuál es mi saldo total?' });
+    expect(mocks.tool).toHaveBeenCalledWith('get_net_worth', {}, expect.any(Object));
+    expect(net.assistant_message).toMatch(/patrimonio/);
+
+    mocks.tool.mockClear();
+    mocks.chat.mockClear();
+    const galicia = await processInternalAiChatMessage({
+      ...input,
+      message: 'saldo de Galicia',
+      financialContext: {
+        accounts: [{ name: 'Galicia', type: 'bank', is_active: true, currency: 'ARS' }],
+      } as any,
+    });
+    expect(mocks.tool).toHaveBeenCalledWith('get_accounts', {}, expect.any(Object));
+    expect(galicia.assistant_message).toBe(`El saldo de Galicia es ${formatArsAmount(82000)} ARS.`);
+
+    mocks.tool.mockClear();
+    mocks.chat.mockClear();
+    const write = await processInternalAiChatMessage({
+      ...input,
+      message: 'gasté 12000 en el súper con Mercado Pago',
+      financialContext: {
+        accounts: [{ name: 'Mercado Pago', type: 'digital_wallet', is_active: true, currency: 'ARS' }],
+        categories: [{ id: 'c-super', name: 'Super', type: 'expense', parent_id: null }],
+      } as any,
+    });
+    expect(mocks.chat).not.toHaveBeenCalled();
+    expect(mocks.tool).toHaveBeenCalledWith(
+      'create_transaction',
+      expect.objectContaining({ type: 'expense', amount: 12000, account: 'Mercado Pago' }),
+      expect.any(Object)
+    );
+    expect(write.mode).toBe('executed');
+    expect(write.assistant_message).toMatch(/^Listo, registré/);
+  });
+  it('never answers unrecognized input with Listo, even with a stale pending draft', async () => {
+    mocks.chat.mockResolvedValue({ text: 'Listo.', toolsUsed: [] });
+    for (const message of ['que', 'eh?']) {
+      mocks.chat.mockClear();
+      mocks.tool.mockClear();
+      const result = await processInternalAiChatMessage({
+        ...input,
+        message,
+        pendingDraft: { type: 'expense', amount: 27200, account: 'TC Galicia Visa' },
+      });
+      expect(mocks.tool).not.toHaveBeenCalled();
+      expect(mocks.chat).not.toHaveBeenCalled();
+      expect(result.mode).toBe('chat');
+      expect(result.assistant_message).toBe(UNRECOGNIZED_REPLY);
+      expect(result.assistant_message).not.toBe('Listo.');
+      expect(result.pending_draft).toBeNull();
+    }
+  });
+  it('replaces a model-only Listo. with a helpful reply', async () => {
+    mocks.chat.mockResolvedValue({ text: 'Listo.', toolsUsed: [] });
+    const result = await processInternalAiChatMessage({ ...input, message: 'asdfasdf' });
+    expect(result.mode).toBe('chat');
+    expect(result.assistant_message).toBe(UNRECOGNIZED_REPLY);
+    expect(result.executed).toBeUndefined();
   });
   it('fills create_transaction from a ticket proposal when the model only sends confirm=true', async () => {
     mocks.tool.mockResolvedValue({

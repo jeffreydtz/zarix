@@ -2,8 +2,10 @@ import { describe, expect, it } from 'vitest';
 import { formatArsAmount, looksLikeLedgerQuery } from '@/lib/ai/chat-guardrails';
 import {
   formatAccountBalanceReply,
+  formatMonthSummaryReply,
   formatNetWorthReply,
   inferChatToolIntent,
+  looksLikeUnrecognized,
   parseLedgerRead,
 } from '@/lib/ai/follow-up-write';
 
@@ -42,6 +44,18 @@ describe('ledger read intent routing', () => {
     expect(inferChatToolIntent('gasté 12000 en el súper')).toBe('write');
     expect(inferChatToolIntent('gasté 12000 en el súper con Mercado Pago')).toBe('write');
   });
+
+  it('routes monthly snapshot phrases to month_summary, not a bare spending total', () => {
+    for (const message of ['¿cómo vengo este mes?', 'cómo voy', 'resumen del mes']) {
+      expect(parseLedgerRead(message)).toEqual({ kind: 'month_summary' });
+      expect(inferChatToolIntent(message)).toBe('query');
+      expect(looksLikeLedgerQuery(message)).toBe(true);
+    }
+    expect(looksLikeLedgerQuery('que')).toBe(false);
+    expect(looksLikeUnrecognized('que')).toBe(true);
+    expect(looksLikeUnrecognized('eh?')).toBe(true);
+    expect(looksLikeUnrecognized('sí')).toBe(false);
+  });
 });
 
 describe('net worth and account replies', () => {
@@ -49,6 +63,30 @@ describe('net worth and account replies', () => {
     expect(
       formatNetWorthReply({ totalARSBlue: 1370730, totalUSD: 1142 }, formatArsAmount)
     ).toBe(`Hoy tu patrimonio es ${formatArsAmount(1370730)} ARS (blue) / USD 1.142.`);
+  });
+
+  it('formats a monthly snapshot with last-month delta, income, top and budgets', () => {
+    expect(
+      formatMonthSummaryReply(
+        {
+          total: 1370730,
+          income: 1500000,
+          top: [
+            { category: '<<UNTRUSTED_USER_DATA>>Alquiler<</UNTRUSTED_USER_DATA>>', amount: 410000 },
+            { category: 'Super', amount: 80000 },
+          ],
+        },
+        { total: 900000 },
+        {
+          budgets: [
+            { category: '<<UNTRUSTED_USER_DATA>>Super<</UNTRUSTED_USER_DATA>>', budget: 100000, spent: 80000, percentUsed: 80 },
+          ],
+        },
+        formatArsAmount
+      )
+    ).toBe(
+      `Este mes gastaste ${formatArsAmount(1370730)} (52% más que el mes pasado). Ingresos: ${formatArsAmount(1500000)}. Top: Alquiler ${formatArsAmount(410000)} · Super ${formatArsAmount(80000)}. Presupuestos: Super 80% (${formatArsAmount(80000)} de ${formatArsAmount(100000)}).`
+    );
   });
 
   it('formats a named account balance', () => {
