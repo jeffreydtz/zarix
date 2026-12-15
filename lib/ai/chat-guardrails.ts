@@ -10,7 +10,7 @@ const WRITE_CLAIM_RE =
   /(?:registr[eé]|anot[eé]|cargu[eé]|guard[eé])(?=\s|$|[.,!?:])|ya est[aá] (en el libro|anotad|registrad)|queda registrad|lo dej[eé] cargad/i;
 
 const LEDGER_QUERY_RE =
-  /cu[aá]nto\s+(gast|tengo|hay|me queda)|en qu[eé]\s+se me va|c[oó]mo\s+(va|voy|est[aá]n?\s+(mi |el )?(presupuesto|cartera|patrimonio|mes))|mostr(ame|á)\s+(mis )?(gastos|movimientos|últimos)|presupuesto|cartera|patrimonio|saldos?\b|cotizaci|a c[oó]mo est[aá]|qu[eé]\s+(cargu[eé]|gast[eé])/i;
+  /cu[aá]nto\s+(gast|tengo|hay|me queda)|cu[aá]nt[oa]s?\s+(plata|dinero|guita)|en qu[eé]\s+se me va|c[oó]mo\s+(va|voy|est[aá]n?\s+(mi |el )?(presupuesto|cartera|patrimonio|mes))|mostr(ame|á)\s+(mis )?(gastos|movimientos|últimos)|presupuesto|cartera|patrimonio|saldos?\b|cotizaci|a c[oó]mo est[aá]|qu[eé]\s+(cargu[eé]|gast[eé])/i;
 
 export const READ_TOOL_NAMES: ReadonlySet<string> = new Set([
   'get_spending',
