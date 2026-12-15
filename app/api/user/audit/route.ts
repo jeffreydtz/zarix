@@ -1,8 +1,12 @@
 import { NextResponse } from 'next/server';
 import { errorResponse, requireUser } from '@/lib/api-handler';
+import { groupAuditEvents } from '@/lib/integrations/audit-history';
 import { createServiceClientSync } from '@/lib/supabase/server';
 
 export const dynamic = 'force-dynamic';
+
+const RAW_LIMIT = 200;
+const GROUPED_LIMIT = 50;
 
 export async function GET() {
   try {
@@ -10,12 +14,13 @@ export async function GET() {
     const supabase = createServiceClientSync();
     const { data, error } = await supabase
       .from('integration_audit_log')
-      .select('id, action, source, ip_hash, user_agent, metadata, created_at')
+      .select('id, action, source, created_at')
       .eq('user_id', user.id)
       .order('created_at', { ascending: false })
-      .limit(50);
+      .limit(RAW_LIMIT);
     if (error) throw error;
-    return NextResponse.json({ events: data ?? [] });
+    const events = groupAuditEvents(data ?? []).slice(0, GROUPED_LIMIT);
+    return NextResponse.json({ events });
   } catch (error) {
     return errorResponse(error);
   }

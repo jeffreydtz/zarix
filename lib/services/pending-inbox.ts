@@ -514,16 +514,14 @@ async function ingestWalletItemUnlocked(input: {
     return { item: data, duplicate: true, autoConfirmed: data.status === 'confirmed' };
   }
 
-  if (input.req) {
-    await recordIntegrationAudit({
-      userId: input.userId,
-      action: 'ingest',
-      source: 'wallet',
-      ipHash: auditIpFromRequest(input.req),
-      userAgent: auditUserAgent(input.req),
-      metadata: { itemId: data.id, duplicate: false, hasAmount: payload.amount != null, hasMerchant: Boolean(payload.merchant) },
-    });
-  }
+  await recordIntegrationAudit({
+    userId: input.userId,
+    action: 'ingest',
+    source: 'wallet',
+    ipHash: input.req ? auditIpFromRequest(input.req) : null,
+    userAgent: input.req ? auditUserAgent(input.req) : null,
+    metadata: { itemId: data.id, duplicate: false, hasAmount: payload.amount != null, hasMerchant: Boolean(payload.merchant) },
+  });
 
   const { data: prefs } = await supabase
     .from('users')
@@ -1369,16 +1367,14 @@ async function confirmPendingItemUnlocked(input: ConfirmPendingItemInput): Promi
       throw new ApiError('No se pudo actualizar el pendiente.');
     }
 
-    if (input.req) {
-      await recordIntegrationAudit({
-        userId: input.userId,
-        action: 'inbox.confirm',
-        source: ledgerChannelFor(row),
-        ipHash: auditIpFromRequest(input.req),
-        userAgent: auditUserAgent(input.req),
-        metadata: { itemId: input.itemId },
-      });
-    }
+    await recordIntegrationAudit({
+      userId: input.userId,
+      action: 'inbox.confirm',
+      source: ledgerChannelFor(row),
+      ipHash: input.req ? auditIpFromRequest(input.req) : null,
+      userAgent: input.req ? auditUserAgent(input.req) : null,
+      metadata: { itemId: input.itemId },
+    });
     committed = true;
     return updated as PendingInboxItem;
   } finally {
@@ -1412,16 +1408,14 @@ export async function discardPendingItem(input: { userId: string; itemId: string
   if (error) discardRpcError(error);
   const row = (Array.isArray(data) ? data[0] : data) as PendingInboxItem | undefined;
   if (!row) throw new ApiError('Pendiente no encontrado.', 404);
-  if (input.req) {
-    await recordIntegrationAudit({
-      userId: input.userId,
-      action: 'inbox.discard',
-      source: ledgerChannelFor(row),
-      ipHash: auditIpFromRequest(input.req),
-      userAgent: auditUserAgent(input.req),
-      metadata: { itemId },
-    });
-  }
+  await recordIntegrationAudit({
+    userId: input.userId,
+    action: 'inbox.discard',
+    source: ledgerChannelFor(row),
+    ipHash: input.req ? auditIpFromRequest(input.req) : null,
+    userAgent: input.req ? auditUserAgent(input.req) : null,
+    metadata: { itemId },
+  });
 }
 
 export function sampleWalletPayload(): Record<string, unknown> {
