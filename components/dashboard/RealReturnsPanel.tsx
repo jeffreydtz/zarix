@@ -1,110 +1,212 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useId, useMemo, useState } from 'react';
+import { Info } from 'lucide-react';
+import { Area, CartesianGrid, ComposedChart, Line, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
+import ChartTooltip from '@/components/ui/ChartTooltip';
+import { axisProps, chartColors, gridProps } from '@/lib/chart-theme';
 import {
   REAL_RETURN_PERIODS,
-  type Comparison,
   type RealReturnPeriodId,
   type RealReturnsPeriodReport,
   type RealReturnsReport,
-  type RealReturnsSubject,
 } from '@/lib/real-returns';
+import {
+  availableBenchmarks,
+  benchmarkHint,
+  buildChartPoints,
+  hasChartableHistory,
+  keyFiguresForSubject,
+  periodHasAnythingToShow,
+  plainBenchmarkLabel,
+  primarySubject,
+  reportHistory,
+  type ChartPoint,
+  type KeyFigure,
+} from '@/lib/real-returns-display';
+import { deflatorToToday } from '@/lib/services/inflacion';
 
-function fmtPct(value: number | null): string {
-  if (value == null || !Number.isFinite(value)) return '—';
+const EMPTY_PERIOD_COPY = 'Todavía no hay suficiente historial para este período';
+
+function fmtPct(value: number): string {
   const sign = value > 0 ? '+' : '';
   return `${sign}${value.toLocaleString('es-AR', { maximumFractionDigits: 1 })}%`;
 }
 
-function fmtPctClass(value: number | null): string {
-  if (value == null || !Number.isFinite(value)) return 'text-muted-foreground';
+function fmtPctClass(value: number): string {
   if (value > 0.05) return 'text-success';
   if (value < -0.05) return 'text-destructive';
   return 'text-foreground';
 }
 
-function SourceLine({ item }: { item: Comparison }) {
-  return (
-    <p className="text-[11px] text-muted-foreground">
-      Fuente: {item.source}
-      {item.asOf ? ` · Fecha: ${item.asOf}` : ''}
-      {item.status === 'unavailable' && item.reason ? ` · ${item.reason}` : ''}
-    </p>
-  );
+function fmtDateShort(iso: string): string {
+  const d = new Date(`${iso}T12:00:00`);
+  if (Number.isNaN(d.getTime())) return iso;
+  return d.toLocaleDateString('es-AR', { day: 'numeric', month: 'short' });
 }
 
-function SubjectBlock({
-  subject,
-  mep,
-  ccl,
-  inflation,
-}: {
-  subject: RealReturnsSubject;
-  mep: Comparison;
-  ccl: Comparison;
-  inflation: Comparison;
-}) {
-  return (
-    <div className="space-y-1">
-      <p className="text-xs font-medium text-muted-foreground">{subject.label}</p>
-      <dl className="grid grid-cols-2 gap-x-3 gap-y-1 text-sm">
-        <dt className="text-muted-foreground">Nominal</dt>
-        <dd className={`text-right font-semibold tabular-nums ${fmtPctClass(subject.nominalPct)}`}>
-          {fmtPct(subject.nominalPct)}
-        </dd>
-        <dt className="text-muted-foreground">Real vs IPC</dt>
-        <dd className={`text-right font-semibold tabular-nums ${fmtPctClass(subject.realVsInflationPct)}`}>
-          {fmtPct(subject.realVsInflationPct)}
-        </dd>
-        <dt className="text-muted-foreground">vs MEP</dt>
-        <dd className={`text-right font-semibold tabular-nums ${fmtPctClass(subject.vsMepPct)}`}>
-          {fmtPct(subject.vsMepPct)}
-        </dd>
-        <dt className="text-muted-foreground">vs CCL</dt>
-        <dd className={`text-right font-semibold tabular-nums ${fmtPctClass(subject.vsCclPct)}`}>
-          {fmtPct(subject.vsCclPct)}
-        </dd>
-      </dl>
-      {subject.nominalPct == null && (
-        <p className="text-[11px] text-muted-foreground">
-          Sin snapshots suficientes en este período para calcular el rendimiento.
-        </p>
-      )}
-      {subject.nominalPct != null && subject.realVsInflationPct == null && inflation.reason && (
-        <p className="text-[11px] text-muted-foreground">{inflation.reason}</p>
-      )}
-      {subject.vsMepPct == null && mep.reason && (
-        <p className="text-[11px] text-muted-foreground">{mep.reason}</p>
-      )}
-      {subject.vsCclPct == null && ccl.reason && (
-        <p className="text-[11px] text-muted-foreground">{ccl.reason}</p>
-      )}
-    </div>
-  );
+function fmtDateFull(iso: string): string {
+  const d = new Date(`${iso}T12:00:00`);
+  if (Number.isNaN(d.getTime())) return iso;
+  return d.toLocaleDateString('es-AR', { day: 'numeric', month: 'long', year: 'numeric' });
 }
 
-function BenchmarkCell({ item }: { item: Comparison }) {
-  return (
-    <div>
-      <p className="text-xs text-muted-foreground">{item.label}</p>
-      <p className={`text-sm font-semibold tabular-nums ${fmtPctClass(item.pct)}`}>
-        {item.status === 'available' ? fmtPct(item.pct) : 'No disponible'}
-      </p>
-      <SourceLine item={item} />
-    </div>
-  );
-}
-
-function liveQuoteLine(
-  label: string,
-  quote: { rate: number | null; source: string | null; asOf: string | null }
-): string {
-  if (quote.rate == null) {
-    return `${label}: no disponible${quote.source ? ` (${quote.source})` : ''}`;
+function formatCompactArs(value: number): string {
+  const abs = Math.abs(value);
+  let num = value;
+  let suffix = '';
+  if (abs >= 1_000_000) {
+    num = value / 1_000_000;
+    suffix = 'M';
+  } else if (abs >= 1_000) {
+    num = value / 1_000;
+    suffix = 'K';
   }
-  const source = quote.source ? ` · ${quote.source}` : ' · sin fuente';
-  const asOf = quote.asOf ? ` · ${quote.asOf.slice(0, 10)}` : '';
-  return `${label}: $${quote.rate.toLocaleString('es-AR')}${source}${asOf}`;
+  return `$${num.toLocaleString('es-AR', { maximumFractionDigits: suffix ? 1 : 0 })}${suffix}`;
+}
+
+function formatMoneyArs(value: number): string {
+  return `$ ${value.toLocaleString('es-AR', { maximumFractionDigits: 0 })}`;
+}
+
+function Hint({ text }: { text: string }) {
+  return (
+    <span className="inline-flex text-muted-foreground" title={text}>
+      <Info className="h-3.5 w-3.5" aria-hidden="true" />
+      <span className="sr-only">{text}</span>
+    </span>
+  );
+}
+
+function KeyFigureCard({ figure }: { figure: KeyFigure }) {
+  return (
+    <div className="rounded-control border border-border/70 bg-surface-soft/50 px-3 py-2">
+      <p className="flex items-center gap-1 text-xs font-medium text-muted-foreground">
+        {figure.label}
+        <Hint text={figure.hint} />
+      </p>
+      <p className={`mt-0.5 text-lg font-semibold tabular-nums ${fmtPctClass(figure.value)}`}>
+        {fmtPct(figure.value)}
+      </p>
+      <p className="text-[11px] text-muted-foreground leading-snug">{figure.hint}</p>
+    </div>
+  );
+}
+
+function MoneyChart({ data }: { data: ChartPoint[] }) {
+  const gradientId = useId();
+  const showLiquid = data.some((p) => p.liquid != null);
+  const showInvestments = data.some((p) => p.investments != null);
+  const showReal = data.some((p) => p.liquidReal != null);
+
+  return (
+    <div className="h-[180px] w-full md:h-[220px]">
+      <ResponsiveContainer width="100%" height="100%">
+        <ComposedChart data={data} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
+          <defs>
+            <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor="rgb(var(--primary))" stopOpacity={0.35} />
+              <stop offset="100%" stopColor="rgb(var(--primary))" stopOpacity={0} />
+            </linearGradient>
+          </defs>
+          <CartesianGrid {...gridProps} />
+          <XAxis
+            dataKey="date"
+            {...axisProps}
+            interval="preserveStartEnd"
+            minTickGap={32}
+            dy={4}
+            tickFormatter={fmtDateShort}
+          />
+          <YAxis
+            width={44}
+            {...axisProps}
+            tickCount={3}
+            allowDecimals={false}
+            tickFormatter={(v) => formatCompactArs(Number(v))}
+          />
+          <Tooltip
+            cursor={{ stroke: 'rgb(var(--primary))', strokeOpacity: 0.3 }}
+            content={
+              <ChartTooltip
+                labelFormatter={(label) => fmtDateFull(String(label))}
+                formatter={(value, name) => {
+                  const labels: Record<string, string> = {
+                    liquid: 'Tu plata',
+                    investments: 'Inversiones',
+                    liquidReal: 'Ajustada por inflación',
+                  };
+                  return [formatMoneyArs(Number(value)), labels[name] ?? name];
+                }}
+              />
+            }
+          />
+          {showLiquid ? (
+            <Area
+              type="monotone"
+              dataKey="liquid"
+              name="liquid"
+              stroke="rgb(var(--primary))"
+              strokeWidth={2}
+              fill={`url(#${gradientId})`}
+              connectNulls
+              isAnimationActive={false}
+            />
+          ) : null}
+          {showReal ? (
+            <Line
+              type="monotone"
+              dataKey="liquidReal"
+              name="liquidReal"
+              stroke={chartColors.accent}
+              strokeWidth={2}
+              strokeDasharray="5 4"
+              dot={false}
+              connectNulls
+              isAnimationActive={false}
+            />
+          ) : null}
+          {showInvestments ? (
+            <Line
+              type="monotone"
+              dataKey="investments"
+              name="investments"
+              stroke={chartColors.roi}
+              strokeWidth={2}
+              dot={false}
+              connectNulls
+              isAnimationActive={false}
+            />
+          ) : null}
+        </ComposedChart>
+      </ResponsiveContainer>
+    </div>
+  );
+}
+
+function ChartLegend({ data }: { data: ChartPoint[] }) {
+  const items = [
+    data.some((p) => p.liquid != null) ? { color: 'rgb(var(--primary))', label: 'Tu plata' } : null,
+    data.some((p) => p.liquidReal != null)
+      ? { color: chartColors.accent, label: 'Ajustada por inflación' }
+      : null,
+    data.some((p) => p.investments != null)
+      ? { color: chartColors.roi, label: 'Inversiones' }
+      : null,
+  ].filter((item): item is { color: string; label: string } => item != null);
+
+  if (items.length === 0) return null;
+
+  return (
+    <ul className="flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-muted-foreground">
+      {items.map((item) => (
+        <li key={item.label} className="inline-flex items-center gap-1.5">
+          <span className="h-2 w-2 rounded-full" style={{ background: item.color }} />
+          {item.label}
+        </li>
+      ))}
+    </ul>
+  );
 }
 
 export default function RealReturnsPanel({ report }: { report: RealReturnsReport }) {
@@ -113,33 +215,38 @@ export default function RealReturnsPanel({ report }: { report: RealReturnsReport
     () => report.periods.find((p) => p.period === period) ?? report.periods[0],
     [report.periods, period]
   );
+  const history = reportHistory(report);
 
-  if (!current) {
-    return (
-      <section className="card p-4">
-        <h3 className="text-lg font-semibold text-foreground">Rendimiento real</h3>
-        <p className="text-sm text-muted-foreground mt-2">
-          Todavía no hay snapshots suficientes para armar un período.
-        </p>
-      </section>
-    );
-  }
+  const chartPoints = useMemo(() => {
+    if (!current) return [];
+    return buildChartPoints(current, history, (dateISO) => deflatorToToday(history.inflation, dateISO));
+  }, [current, history]);
+
+  const showChart = hasChartableHistory(chartPoints);
+  const figures = current ? keyFiguresForSubject(primarySubject(current) ?? current.liquid) : [];
+  const benchmarks = current ? availableBenchmarks(current) : [];
+  const hasAnything = current ? periodHasAnythingToShow(current, chartPoints) : false;
+  const subjectLabel = current && primarySubject(current)?.id === 'investments'
+    ? 'de tus inversiones'
+    : 'de tu plata';
 
   return (
     <section className="card p-4 space-y-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h3 className="text-lg font-semibold text-foreground">Rendimiento real</h3>
-          <p className="text-xs text-muted-foreground mt-1 max-w-2xl">{report.disclaimer}</p>
+          <p className="text-xs text-muted-foreground mt-1 max-w-2xl">
+            Cómo le fue a tu plata en este período.
+          </p>
         </div>
-        <div className="flex flex-wrap gap-1">
+        <div className="flex flex-wrap gap-1" role="group" aria-label="Período">
           {REAL_RETURN_PERIODS.map((p) => (
             <button
               key={p.id}
               type="button"
               onClick={() => setPeriod(p.id)}
               className={`rounded-full px-3 py-1 text-xs font-medium ${
-                current.period === p.id
+                current?.period === p.id
                   ? 'bg-primary text-primary-foreground'
                   : 'bg-secondary text-muted-foreground'
               }`}
@@ -150,38 +257,50 @@ export default function RealReturnsPanel({ report }: { report: RealReturnsReport
         </div>
       </div>
 
-      <p className="text-[11px] text-muted-foreground">
-        Período {current.startISO} → {current.endISO} ({current.days} días). IPC:{' '}
-        {report.inflationSource.source}
-        {report.inflationSource.lastFecha ? ` · ${report.inflationSource.lastFecha}` : ''}.
-      </p>
-      <p className="text-[11px] text-muted-foreground">
-        {liveQuoteLine('MEP', report.quotes.mep)} · {liveQuoteLine('CCL', report.quotes.ccl)}
-      </p>
+      {!hasAnything ? (
+        <p className="text-sm text-muted-foreground">{EMPTY_PERIOD_COPY}</p>
+      ) : (
+        <>
+          {figures.length > 0 ? (
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+              {figures.map((figure) => (
+                <KeyFigureCard key={figure.id} figure={figure} />
+              ))}
+            </div>
+          ) : null}
 
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-        <SubjectBlock
-          subject={current.liquid}
-          mep={current.mep}
-          ccl={current.ccl}
-          inflation={current.inflation}
-        />
-        <SubjectBlock
-          subject={current.investments}
-          mep={current.mep}
-          ccl={current.ccl}
-          inflation={current.inflation}
-        />
-      </div>
+          {showChart ? (
+            <div className="space-y-2">
+              <p className="text-xs font-medium text-muted-foreground">
+                Evolución {subjectLabel}
+              </p>
+              <MoneyChart data={chartPoints} />
+              <ChartLegend data={chartPoints} />
+            </div>
+          ) : null}
 
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 pt-2 border-t border-border">
-        <BenchmarkCell item={current.inflation} />
-        <BenchmarkCell item={current.mep} />
-        <BenchmarkCell item={current.ccl} />
-        <BenchmarkCell item={current.plazoFijo} />
-        <BenchmarkCell item={current.caucion} />
-        <BenchmarkCell item={current.fciMm} />
-      </div>
+          {benchmarks.length > 0 ? (
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 pt-2 border-t border-border">
+              {benchmarks.map((item) => (
+                <div key={item.id}>
+                  <p className="flex items-center gap-1 text-xs text-muted-foreground">
+                    {plainBenchmarkLabel(item)}
+                    <Hint text={benchmarkHint(item)} />
+                  </p>
+                  <p className={`text-sm font-semibold tabular-nums ${fmtPctClass(item.pct!)}`}>
+                    {fmtPct(item.pct!)}
+                  </p>
+                  <p className="text-[11px] text-muted-foreground">{benchmarkHint(item)}</p>
+                </div>
+              ))}
+            </div>
+          ) : null}
+
+          <p className="text-[11px] text-muted-foreground">
+            Números informativos, no una recomendación de inversión.
+          </p>
+        </>
+      )}
     </section>
   );
 }

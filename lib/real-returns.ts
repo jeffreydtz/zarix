@@ -162,6 +162,12 @@ export interface RealReturnsPeriodReport {
   fciMm: Comparison;
 }
 
+export interface RealReturnsHistory {
+  liquid: DatedValue[];
+  investments: DatedValue[];
+  inflation: Array<{ fecha: string; valor: number }>;
+}
+
 export interface RealReturnsReport {
   todayISO: string;
   disclaimer: string;
@@ -171,6 +177,36 @@ export interface RealReturnsReport {
     ccl: { rate: number | null; source: string | null; asOf: string | null };
   };
   periods: RealReturnsPeriodReport[];
+  /** Snapshot series already loaded for the report. Optional so older fixtures keep working. */
+  history?: RealReturnsHistory;
+}
+
+export function isFiniteNumber(value: number | null | undefined): value is number {
+  return value != null && Number.isFinite(value);
+}
+
+/**
+ * Points that belong on a period chart: last snapshot on/before start, then
+ * every later snapshot through end. Does not invent values or forward-fill.
+ */
+export function seriesInWindow(
+  points: readonly DatedValue[],
+  startISO: string,
+  endISO: string
+): DatedValue[] {
+  const finite = points.filter((p) => isFiniteNumber(p.value));
+  const baseline = pickOnOrBefore(finite, startISO);
+  const later = finite.filter((p) => p.dateISO > startISO && p.dateISO <= endISO);
+  const out: DatedValue[] = [];
+  if (baseline) out.push(baseline);
+  for (const point of later) {
+    if (out[out.length - 1]?.dateISO === point.dateISO) {
+      out[out.length - 1] = point;
+    } else {
+      out.push(point);
+    }
+  }
+  return out;
 }
 
 export function unavailable(

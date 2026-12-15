@@ -5,6 +5,7 @@ import {
   periodWindow,
   pickOnOrBefore,
   realReturnPct,
+  seriesInWindow,
   simpleTnaPeriodPct,
 } from '@/lib/real-returns';
 import { parsePlazoFijoPayload, caucionBenchmark, resolvePlazoFijo } from '@/lib/services/benchmarks';
@@ -59,6 +60,27 @@ describe('real return math', () => {
     });
     expect(periodWindow('since_start', '2026-11-10', '2026-01-01')?.startISO).toBe('2026-01-01');
     expect(periodWindow('since_start', '2026-11-10', null)).toBeNull();
+  });
+
+  it('keeps the last snapshot on or before start as the chart baseline', () => {
+    const points = [
+      { dateISO: '2026-09-01', value: 100 },
+      { dateISO: '2026-10-11', value: 110 },
+      { dateISO: '2026-11-01', value: 120 },
+      { dateISO: '2026-12-01', value: 130 },
+    ];
+    expect(seriesInWindow(points, '2026-10-11', '2026-11-10')).toEqual([
+      { dateISO: '2026-10-11', value: 110 },
+      { dateISO: '2026-11-01', value: 120 },
+    ]);
+  });
+
+  it('does not invent a chart series from empty or single points', () => {
+    expect(seriesInWindow([], '2026-10-11', '2026-11-10')).toEqual([]);
+    expect(seriesInWindow([{ dateISO: '2026-10-01', value: 10 }], '2026-10-11', '2026-11-10')).toEqual([
+      { dateISO: '2026-10-01', value: 10 },
+    ]);
+    expect(seriesInWindow([{ dateISO: '2026-10-01', value: Number.NaN }], '2026-10-11', '2026-11-10')).toEqual([]);
   });
 });
 
