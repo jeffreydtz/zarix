@@ -1,5 +1,6 @@
 import { downloadTelegramMedia } from '@/lib/telegram/download-media';
 import { MAX_TELEGRAM_STATEMENT_BYTES } from '@/lib/integrations/statement-parse';
+import { recordIntegrationAudit } from '@/lib/integrations/audit';
 import { ApiError } from '@/lib/api-handler';
 import { withPlanQuota, AmbiguousPlanWorkError } from '@/lib/plans/service';
 import { Telegraf, Context } from 'telegraf';
@@ -663,6 +664,13 @@ bot.on(message('document'), async (ctx) => {
           source: 'statement',
         })
     );
+    await recordIntegrationAudit({
+      userId: user.id,
+      action: 'ingest.statement',
+      source: 'telegram',
+      metadata: { parkedCount: result.parked, parser: result.parser },
+      outcome: 'ok',
+    });
     return ctx.reply(
       `Dejé ${result.parked} movimiento${result.parked === 1 ? '' : 's'} en Pendientes` +
         (result.duplicates ? ` (${result.duplicates} posible duplicado)` : '') +

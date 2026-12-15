@@ -16,11 +16,8 @@ type Pat = {
 
 type AuditEvent = {
   id: string;
-  action: string;
-  source: string;
-  ip_hash: string | null;
-  user_agent: string | null;
-  created_at: string;
+  label: string;
+  when: string;
 };
 
 function defaultOneYearExpiry(): string {
@@ -348,10 +345,8 @@ export default function IntegrationsPanel({
         <ul className="divide-y divide-border text-sm">
           {events.map((e) => (
             <li key={e.id} className="py-2">
-              <span className="font-medium">{e.action}</span>{' '}
-              <span className="text-muted-foreground">
-                · {e.source} · {new Date(e.created_at).toLocaleString('es-AR')}
-              </span>
+              <span className="font-medium">{e.label}</span>{' '}
+              <span className="text-muted-foreground">· {e.when}</span>
             </li>
           ))}
           {events.length === 0 && <li className="py-2 text-muted-foreground">Todavía no hay eventos.</li>}

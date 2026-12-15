@@ -3,18 +3,21 @@ import { createServiceClientSync } from '@/lib/supabase/server';
 import { clientIpFromRequest } from '@/lib/rate-limit';
 import type { WriteChannel } from '@/lib/ai/registry/types';
 
-export type AuditAction =
-  | 'token.create'
-  | 'token.revoke'
-  | 'token.use'
-  | 'ingest'
-  | 'ingest.statement'
-  | 'ingest.email'
-  | 'inbox.confirm'
-  | 'inbox.discard'
-  | 'mcp.write'
-  | 'api.write'
-  | 'secrets.update';
+export const AUDIT_ACTIONS = [
+  'token.create',
+  'token.revoke',
+  'token.use',
+  'ingest',
+  'ingest.statement',
+  'ingest.email',
+  'inbox.confirm',
+  'inbox.discard',
+  'mcp.write',
+  'api.write',
+  'secrets.update',
+] as const;
+
+export type AuditAction = (typeof AUDIT_ACTIONS)[number];
 
 const UA_MAX = 180;
 
@@ -47,21 +50,25 @@ export async function recordIntegrationAudit(input: {
   metadata?: Record<string, unknown>;
   outcome?: AuditOutcome;
 }): Promise<void> {
-  const supabase = createServiceClientSync();
-  const metadata = input.metadata ? redactAuditMetadata(input.metadata) : {};
-  const outcome =
-    input.outcome ??
-    (typeof metadata.outcome === 'string' ? (metadata.outcome as AuditOutcome) : null);
-  const { error } = await supabase.from('integration_audit_log').insert({
-    user_id: input.userId,
-    action: input.action,
-    source: input.source,
-    ip_hash: input.ipHash ?? null,
-    user_agent: input.userAgent ?? null,
-    metadata,
-    outcome,
-  });
-  if (error) {
+  try {
+    const supabase = createServiceClientSync();
+    const metadata = input.metadata ? redactAuditMetadata(input.metadata) : {};
+    const outcome =
+      input.outcome ??
+      (typeof metadata.outcome === 'string' ? (metadata.outcome as AuditOutcome) : null);
+    const { error } = await supabase.from('integration_audit_log').insert({
+      user_id: input.userId,
+      action: input.action,
+      source: input.source,
+      ip_hash: input.ipHash ?? null,
+      user_agent: input.userAgent ?? null,
+      metadata,
+      outcome,
+    });
+    if (error) {
+      console.error('[audit] write failed');
+    }
+  } catch {
     console.error('[audit] write failed');
   }
 }
