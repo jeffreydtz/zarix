@@ -6,9 +6,11 @@ import { stripUntrustedWrappers } from '@/lib/ai/registry/mask';
 import {
   HALLUCINATED_WRITE_REPLY,
   MISSING_READ_TOOL_REPLY,
+  UNRECOGNIZED_REPLY,
   claimsUnverifiedWrite,
   formatArsAmount,
   formatLedgerConfirmation,
+  isGenericAck,
   looksLikeLedgerQuery,
   stripInternalHistoryMarkers,
   usedReadTool,
@@ -16,10 +18,12 @@ import {
 import {
   completeFollowUpWriteArgs,
   formatAccountBalanceReply,
+  formatMonthSummaryReply,
   formatNetWorthReply,
   formatSpendingReply,
   inferChatToolIntent,
   isOrdinalAccountMessage,
+  looksLikeUnrecognized,
   looksLikeWriteFollowUp,
   parseLedgerRead,
   parseSpendingQuery,
@@ -213,6 +217,20 @@ export async function processInternalAiChatMessage(input: {
           kind: 'spending' as const,
           ...parseSpendingQuery(messageText),
         };
+        if (read.kind === 'month_summary') {
+          const thisMonth = await runTool('get_spending', { period: 'this_month' });
+          if (!toolsUsed.includes('get_spending')) toolsUsed.push('get_spending');
+          const lastMonth = await runTool('get_spending', { period: 'last_month' });
+          const budgets = await runTool('get_budget_status', {});
+          if (!toolsUsed.includes('get_budget_status')) toolsUsed.push('get_budget_status');
+          spendingReply = formatMonthSummaryReply(
+            thisMonth && typeof thisMonth === 'object' ? (thisMonth as Record<string, unknown>) : {},
+            lastMonth && typeof lastMonth === 'object' ? (lastMonth as Record<string, unknown>) : {},
+            budgets && typeof budgets === 'object' ? (budgets as Record<string, unknown>) : {},
+            formatArsAmount
+          );
+          return;
+        }
         if (read.kind === 'net_worth') {
           await runTool('get_net_worth', {});
           if (!toolsUsed.includes('get_net_worth')) toolsUsed.push('get_net_worth');
@@ -273,8 +291,11 @@ export async function processInternalAiChatMessage(input: {
         leftoverPending = null;
         await runTool('create_transaction', filledWrite.args);
         if (!toolsUsed.includes('create_transaction')) toolsUsed.push('create_transaction');
+      } else if (looksLikeUnrecognized(messageText)) {
+        leftoverPending = null;
+        text = UNRECOGNIZED_REPLY;
       } else if (input.skipGemini) {
-        leftoverPending = input.pendingDraft ?? null;
+        leftoverPending = null;
         text =
           'No pude armar el movimiento con eso. Escribime el gasto (monto y cuenta).';
       } else {
@@ -361,10 +382,15 @@ export async function processInternalAiChatMessage(input: {
       if (pendingConfirm) {
         message = stripInternalHistoryMarkers(pendingConfirm.preview);
       } else if (didWrite) {
-        message = ledgerSummary || 'Listo.';
+        message = ledgerSummary || 'Listo, registré el movimiento.';
       } else if (failedWrites.length) {
         message = failedWrites.map(stripInternalHistoryMarkers).join('\n');
-      } else if (usedReadTool(modelToolNames) && cleanedModelText && !claimsUnverifiedWrite(cleanedModelText)) {
+      } else if (
+        usedReadTool(modelToolNames) &&
+        cleanedModelText &&
+        !claimsUnverifiedWrite(cleanedModelText) &&
+        !isGenericAck(cleanedModelText)
+      ) {
         message = cleanedModelText;
       } else if (spendingReply) {
         message = spendingReply;
@@ -372,8 +398,10 @@ export async function processInternalAiChatMessage(input: {
         message = HALLUCINATED_WRITE_REPLY;
       } else if (looksLikeLedgerQuery(messageText) && !usedReadTool(toolsUsed)) {
         message = MISSING_READ_TOOL_REPLY;
+      } else if (!cleanedModelText || isGenericAck(cleanedModelText)) {
+        message = UNRECOGNIZED_REPLY;
       } else {
-        message = cleanedModelText || 'Listo.';
+        message = cleanedModelText;
       }
 
       message = stripUntrustedWrappers(message);
@@ -384,11 +412,14 @@ export async function processInternalAiChatMessage(input: {
         executed: executed.length ? executed : undefined,
         pending_confirm: pendingConfirm,
         raw_response: message,
-        pending_draft: didWrite || intent === 'query' ? null : leftoverPending,
+        pending_draft:
+          didWrite || intent === 'query' || looksLikeUnrecognized(messageText) ? null : leftoverPending,
       };
     } catch (error) {
       if (executed.length > 0) {
-        const message = stripUntrustedWrappers(executed.map(executionSummaryLine).join('\n') || 'Listo.');
+        const message = stripUntrustedWrappers(
+          executed.map(executionSummaryLine).join('\n') || 'Listo, registré el movimiento.'
+        );
         return {
           mode: 'executed',
           assistant_message: message,

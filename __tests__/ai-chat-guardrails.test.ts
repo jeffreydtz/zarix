@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
   HALLUCINATED_WRITE_REPLY,
+  UNRECOGNIZED_REPLY,
   claimsUnverifiedWrite,
   formatArsAmount,
   formatLedgerConfirmation,
+  isGenericAck,
   looksLikeLedgerQuery,
   stripInternalHistoryMarkers,
   usedReadTool,
@@ -35,9 +37,15 @@ describe('internal history markers', () => {
     expect(claimsUnverifiedWrite(HALLUCINATED_WRITE_REPLY)).toBe(false);
     expect(claimsUnverifiedWrite('¿En qué te ayudo?')).toBe(false);
     expect(looksLikeLedgerQuery('cuánto gasté en comida este mes')).toBe(true);
+    expect(looksLikeLedgerQuery('¿cómo vengo este mes?')).toBe(true);
+    expect(looksLikeLedgerQuery('resumen del mes')).toBe(true);
+    expect(looksLikeLedgerQuery('que')).toBe(false);
     expect(looksLikeLedgerQuery('pagué 800 de estacionamiento con la visa')).toBe(false);
     expect(usedReadTool(['create_transaction'])).toBe(false);
     expect(usedReadTool(['get_spending'])).toBe(true);
+    expect(isGenericAck('Listo.')).toBe(true);
+    expect(isGenericAck('Listo, registré $1.200')).toBe(false);
+    expect(UNRECOGNIZED_REPLY).toMatch(/No te entendí/);
   });
 
   it('drops markers when replaying bot session history into Gemini', () => {

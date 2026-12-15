@@ -21,10 +21,18 @@ export type ChatToolIntent = 'write' | 'query' | 'none';
 export type LedgerReadQuery =
   | { kind: 'spending'; category?: string; period?: string }
   | { kind: 'net_worth' }
-  | { kind: 'account'; mention: string };
+  | { kind: 'account'; mention: string }
+  | { kind: 'month_summary' };
 
 const SPENDING_QUERY_RE =
   /\bcuant[oa]s?\s+gaste\b|\b(gastamos|gastaste|gastos|presupuesto)\b|en que se me va|\bque (cargue|gaste)\b|ultimos (gastos|movimientos)/;
+
+/** "cómo vengo / cómo voy / resumen del mes" — monthly snapshot, not a single spending total. */
+const MONTH_SUMMARY_RE =
+  /\bcomo\s+(vengo|voy|ando)\b|\bcomo\s+me\s+(va|viene|esta yendo)\b|\bcomo\s+va\s+(el\s+|mi\s+|este\s+)?(mes|presupuesto)\b|\bcomo\s+viene\s+(el\s+|este\s+)?mes\b|\bresumen(\s+(del|de este|mensual))?(\s+mes)?\b|\bresumen mensual\b/;
+
+const UNRECOGNIZED_UTTERANCE_RE =
+  /^(que|qu[eé]|eh|e|huh|hmm|mmm|and[aá]|bueno\?+|y\?+|perd[oó]n|como\?+)[\s!?.¿¡]*$/i;
 
 const NET_WORTH_QUERY_RE =
   /\b(patrimonio|saldos?|balance)\b|\b(plata|dinero|guita|pesos)\b.+\b(tengo|tenes|tiene|hay)\b|\bcuant[oa]s?\s+(tengo|hay|me queda)\b/;
@@ -121,6 +129,14 @@ export function looksLikeNewExpense(message: string): boolean {
   return Boolean(parseExpenseUtterance(message)?.amount);
 }
 
+export function looksLikeUnrecognized(message: string): boolean {
+  const t = String(message || '').trim();
+  if (!t) return true;
+  if (looksLikeShortConfirm(t) || isOrdinalAccountMessage(t)) return false;
+  if (UNRECOGNIZED_UTTERANCE_RE.test(t)) return true;
+  return t.length <= 2 && !/\d/.test(t);
+}
+
 export function looksLikeWriteFollowUp(
   message: string,
   history: Array<{ role?: string; text?: string }> | undefined
@@ -167,7 +183,13 @@ export function resolvePendingDraftWrite(
   accounts: FastPathAccount[] | undefined
 ): FastPathWriteResult {
   if (!draft || draft.amount == null) return { kind: 'ignore' };
-  if (looksLikeLedgerQuery(message) || looksLikeNewExpense(message)) return { kind: 'ignore' };
+  if (
+    looksLikeLedgerQuery(message) ||
+    looksLikeNewExpense(message) ||
+    looksLikeUnrecognized(message)
+  ) {
+    return { kind: 'ignore' };
+  }
 
   const trimmed = String(message || '').trim();
   if (!trimmed) return { kind: 'ignore' };
@@ -190,35 +212,34 @@ export function resolvePendingDraftWrite(
   );
   if (exact) return { kind: 'write', args: writeDraftArgs(draft, exact) };
 
-  const mention = extractAccountMention(trimmed) || trimmed;
-  const resolved = resolveAccountMention(mention, accounts);
-  if (resolved.kind === 'unique') {
-    return { kind: 'write', args: writeDraftArgs(draft, resolved.name) };
-  }
-  if (resolved.kind === 'ambiguous') {
-    return {
-      kind: 'ask_account',
-      message: askAccountQuestion(resolved.names),
-      draft: { ...draft, accountChoices: resolved.names },
-    };
-  }
-
-  if (trimmed.length <= 80) {
-    const shown = typeof draft.account === 'string' ? draft.account.trim() : '';
-    if (shown) {
+  const mention = extractAccountMention(trimmed);
+  if (mention) {
+    const resolved = resolveAccountMention(mention, accounts);
+    if (resolved.kind === 'unique') {
+      return { kind: 'write', args: writeDraftArgs(draft, resolved.name) };
+    }
+    if (resolved.kind === 'ambiguous') {
       return {
         kind: 'ask_account',
-        message: `¿Lo cargo en ${shown}? Respondé sí para confirmar, o el nombre de la cuenta.`,
-        draft,
+        message: askAccountQuestion(resolved.names),
+        draft: { ...draft, accountChoices: resolved.names },
       };
     }
-    const names = activeAccountNames(accounts).slice(0, 5);
-    if (!names.length) return { kind: 'ignore' };
-    return {
-      kind: 'ask_account',
-      message: askAccountQuestion(names),
-      draft: { ...draft, accountChoices: names },
-    };
+  }
+
+  const words = trimmed.split(/\s+/).filter(Boolean);
+  if (words.length <= 4 && !/[?]/.test(trimmed)) {
+    const resolved = resolveAccountMention(trimmed, accounts);
+    if (resolved.kind === 'unique') {
+      return { kind: 'write', args: writeDraftArgs(draft, resolved.name) };
+    }
+    if (resolved.kind === 'ambiguous') {
+      return {
+        kind: 'ask_account',
+        message: askAccountQuestion(resolved.names),
+        draft: { ...draft, accountChoices: resolved.names },
+      };
+    }
   }
 
   return { kind: 'ignore' };
@@ -266,6 +287,8 @@ export function parseLedgerRead(message: string): LedgerReadQuery | null {
   if (!raw) return null;
   const folded = foldKey(raw);
   if (!folded) return null;
+
+  if (MONTH_SUMMARY_RE.test(folded)) return { kind: 'month_summary' };
 
   if (SPENDING_QUERY_RE.test(folded)) {
     return { kind: 'spending', ...parseSpendingQuery(raw) };
@@ -422,6 +445,80 @@ export function formatSpendingReply(
   const category = stripUntrustedWrappers(typeof response.category === 'string' ? response.category : '');
   if (category) return `En ${category} ${period} gastaste ${amount}.`;
   return `${period} gastaste ${amount}.`;
+}
+
+function monthSummaryTopLine(
+  top: unknown,
+  formatAmount: (n: number) => string
+): string {
+  if (!Array.isArray(top) || !top.length) return '';
+  const bits = top.slice(0, 4).flatMap((row) => {
+    if (!row || typeof row !== 'object') return [];
+    const rec = row as Record<string, unknown>;
+    const name = stripUntrustedWrappers(String(rec.category || rec.name || '')).trim();
+    const amount = Number(rec.amount);
+    if (!name || !Number.isFinite(amount)) return [];
+    return [`${name} ${formatAmount(amount)}`];
+  });
+  return bits.length ? `Top: ${bits.join(' · ')}.` : '';
+}
+
+function monthSummaryBudgetLine(
+  budgets: Record<string, unknown>,
+  formatAmount: (n: number) => string
+): string {
+  const rows = Array.isArray(budgets.budgets) ? budgets.budgets : [];
+  const bits = rows.slice(0, 4).flatMap((row) => {
+    if (!row || typeof row !== 'object') return [];
+    const rec = row as Record<string, unknown>;
+    const name = stripUntrustedWrappers(String(rec.category || '')).trim();
+    const spent = Number(rec.spent);
+    const budget = Number(rec.budget);
+    const percent = Number(rec.percentUsed);
+    if (!name || !Number.isFinite(budget) || budget <= 0) return [];
+    const pct = Number.isFinite(percent) ? Math.round(percent) : 0;
+    const spentTxt = Number.isFinite(spent) ? formatAmount(spent) : formatAmount(0);
+    return [`${name} ${pct}% (${spentTxt} de ${formatAmount(budget)})`];
+  });
+  return bits.length ? `Presupuestos: ${bits.join(' · ')}.` : '';
+}
+
+/** Short monthly snapshot: spend vs last month (or budgets), top categories, income if any. */
+export function formatMonthSummaryReply(
+  thisMonth: Record<string, unknown>,
+  lastMonth: Record<string, unknown>,
+  budgets: Record<string, unknown>,
+  formatAmount: (n: number) => string
+): string {
+  const spent = Number(thisMonth.total);
+  const spentTxt = formatAmount(Number.isFinite(spent) ? spent : 0);
+  const prev = Number(lastMonth.total);
+  const lines: string[] = [];
+  if (Number.isFinite(prev) && prev > 0 && Number.isFinite(spent)) {
+    const diff = spent - prev;
+    if (diff === 0) {
+      lines.push(`Este mes gastaste ${spentTxt} (igual que el mes pasado).`);
+    } else {
+      const pct = Math.round((Math.abs(diff) / prev) * 100);
+      const vs = diff > 0 ? `${pct}% más que el mes pasado` : `${pct}% menos que el mes pasado`;
+      lines.push(`Este mes gastaste ${spentTxt} (${vs}).`);
+    }
+  } else {
+    lines.push(`Este mes gastaste ${spentTxt}.`);
+  }
+
+  const income = Number(thisMonth.income);
+  if (Number.isFinite(income) && income > 0) {
+    lines.push(`Ingresos: ${formatAmount(income)}.`);
+  }
+
+  const topLine = monthSummaryTopLine(thisMonth.top, formatAmount);
+  if (topLine) lines.push(topLine);
+
+  const budgetLine = monthSummaryBudgetLine(budgets, formatAmount);
+  if (budgetLine) lines.push(budgetLine);
+
+  return lines.join(' ');
 }
 
 function formatUsdAmount(amount: number): string {
