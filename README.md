@@ -1,29 +1,91 @@
-# Zarix
+<p align="center">
+  <img src="public/logo-formats/logo.svg" alt="Zarix" width="120" height="120">
+</p>
 
-PWA de finanzas personales para Argentina. Producción: [https://zarix-phi.vercel.app](https://zarix-phi.vercel.app). Bot de Telegram: [@zarixjdbot](https://t.me/zarixjdbot).
+<h1 align="center">Zarix</h1>
+
+<p align="center">
+  <strong>Tu patrimonio real, con cotización, fecha y fuente.</strong><br>
+  PWA de finanzas personales para Argentina.
+</p>
+
+<p align="center">
+  <a href="https://zarix-phi.vercel.app">zarix-phi.vercel.app</a>
+  ·
+  <a href="https://t.me/zarixjdbot">@zarixjdbot</a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/jeffreydtz/zarix/actions/workflows/ci.yml"><img src="https://github.com/jeffreydtz/zarix/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <img src="https://img.shields.io/badge/Next.js-15.5.28-black?logo=nextdotjs&logoColor=white" alt="Next.js">
+  <img src="https://img.shields.io/badge/TypeScript-5.5-3178C6?logo=typescript&logoColor=white" alt="TypeScript">
+  <img src="https://img.shields.io/badge/Supabase-Postgres-3FCF8E?logo=supabase&logoColor=white" alt="Supabase">
+  <img src="https://img.shields.io/badge/Tailwind_CSS-3.4-06B6D4?logo=tailwindcss&logoColor=white" alt="Tailwind CSS">
+  <a href="https://zarix-phi.vercel.app"><img src="https://img.shields.io/badge/Vercel-gru1-black?logo=vercel&logoColor=white" alt="Vercel"></a>
+  <a href="https://t.me/zarixjdbot"><img src="https://img.shields.io/badge/Telegram-%40zarixjdbot-26A5E4?logo=telegram&logoColor=white" alt="Telegram"></a>
+</p>
 
 ## Qué es y qué problema resuelve
 
 En Argentina la plata está partida: pesos, dólares, blue / MEP / CCL, banco, Mercado Pago, tarjeta en cuotas e inversiones. Zarix junta movimientos, cuentas, presupuestos e inversiones en un solo panel y muestra el patrimonio con la cotización, la fecha y la fuente de cada importe. No custodia fondos ni da asesoramiento: es un libro de cuentas, no un banco ni un bróker.
 
-## Funciones principales
+## Funciones
 
-- **Dashboard.** Patrimonio líquido, flujo del mes, últimos movimientos, tarjetas (cierre, cuotas, deuda), cotizaciones y rendimiento real frente a inflación, MEP, CCL y benchmarks configurados. No recomienda inversiones.
-- **Gastos y presupuestos.** Alta, edición y baja de gastos, ingresos y transferencias (ARS, USD, EUR). Presupuestos por categoría y mes, con aviso al umbral y al 100 %.
-- **Inversiones y rendimiento real.** Portafolio (acciones ARG, CEDEAR, USA, FCI, plazos, crypto, etc.), P&L y comparación del patrimonio contra IPC y referencias de mercado, con fuente y fecha. Si falta la serie, esa comparación se muestra como no disponible.
-- **Mercados.** Dólar (blue, oficial, MEP, CCL), crypto y cotizaciones de activos vía proveedores externos (CriptoYa, DolarApi, CoinGecko, Yahoo Finance; Stooq como respaldo en algunos caminos de UI).
-- **Bot de Telegram.** Texto, foto de ticket y nota de voz. Vinculación por código de un solo uso desde Configuración. El bot compartido de producción es `@zarixjdbot`.
-- **Carga de resúmenes.** PDF o CSV del extracto o de la cuenta (`/api/ingest/statement`); también hay ingest por correo y por Wallet si están configurados.
-- **Alertas.** Crons diarios de presupuesto y vencimientos de inversiones; resúmenes semanal y mensual; recurrentes; snapshot de patrimonio; actualización de precios.
+| | Qué | Cómo |
+| :---: | --- | --- |
+| 🏠 | **Dashboard** | Patrimonio líquido, flujo del mes, últimos movimientos, tarjetas (cierre, cuotas, deuda) y rendimiento real frente a inflación, MEP, CCL y benchmarks. No recomienda inversiones. |
+| 💸 | **Gastos y presupuestos** | Alta, edición y baja de gastos, ingresos y transferencias (ARS, USD, EUR). Presupuestos por categoría y mes, con aviso al umbral y al 100 %. |
+| 📈 | **Inversiones** | Portafolio (acciones ARG, CEDEAR, USA, FCI, plazos, crypto) con P&L. Si falta la serie de comparación, esa métrica se muestra como no disponible. |
+| 💱 | **Mercados** | Dólar (blue, oficial, MEP, CCL), crypto y cotizaciones de activos vía CriptoYa, DolarApi, CoinGecko y Yahoo Finance (Stooq como respaldo en algunos caminos de UI). |
+| 💬 | **Bot de Telegram** | Texto, foto de ticket y nota de voz. Vinculación por código de un solo uso desde Configuración. Bot de producción: [@zarixjdbot](https://t.me/zarixjdbot). |
+| 📄 | **Carga de resúmenes** | PDF o CSV del extracto o de la cuenta (`/api/ingest/statement`). También hay ingest por correo y por Wallet si están configurados. |
+| 🔔 | **Alertas** | Crons de presupuesto y vencimientos; resúmenes semanal y mensual; recurrentes; snapshot de patrimonio; actualización de precios. |
 
-También hay cuentas (incluidas tarjetas bi-moneda), categorías, planes recurrentes, gastos compartidos por link (el invitado no necesita cuenta), análisis, importación/exportación, PWA instalable y cola local si se corta internet.
+También: cuentas (tarjetas bi-moneda), categorías, planes recurrentes, gastos compartidos por link (el invitado no necesita cuenta), análisis, importación/exportación, PWA instalable y cola local si se corta internet.
+
+## Arquitectura
+
+El navegador (PWA) y Telegram hablan con la misma app Next.js. Las páginas y las rutas `app/api/**` corren en Vercel (`gru1`). El estado vive en Supabase. Las cotizaciones salen de APIs externas y se persisten. Los crons pegan a `/api/cron/*` con `CRON_SECRET`.
+
+La UI no decide saldos: valida formato y muestra. La lógica está en `lib/services/*`. El saldo de cada cuenta lo aplica el trigger SQL `update_account_balance` en la misma transacción del movimiento.
+
+```mermaid
+flowchart TB
+  subgraph clientes ["Clientes"]
+    PWA["Navegador / PWA"]
+    TG["Telegram"]
+  end
+
+  subgraph nextjs ["Next.js en Vercel"]
+    Pages["app/ páginas"]
+    API["app/api"]
+    Cron["Vercel Cron"]
+  end
+
+  subgraph datos ["Datos"]
+    SB[("Supabase Postgres + Auth")]
+  end
+
+  subgraph externos ["Externos"]
+    FX["CriptoYa, DolarApi, CoinGecko, Yahoo"]
+  end
+
+  PWA --> Pages
+  PWA --> API
+  TG --> API
+  Cron --> API
+  Pages --> SB
+  API --> SB
+  API --> FX
+  Pages --> FX
+```
 
 ## Stack
 
 | Pieza | En el repo |
 | --- | --- |
 | Next.js 15.5.28 (App Router), React 18 | `app/`, `components/` |
-| Tailwind CSS, Recharts, Framer Motion | UI, gráficos, motion |
+| TypeScript 5.5, Tailwind CSS 3.4, Recharts, Framer Motion | UI, gráficos, motion |
 | Supabase (Postgres + Auth + RLS) | `supabase/schema.sql`, `supabase/migrations/` |
 | Vercel (región `gru1`) | hosting + crons en `vercel.json` |
 | Telegraf | bot de Telegram |
@@ -31,29 +93,8 @@ También hay cuentas (incluidas tarjetas bi-moneda), categorías, planes recurre
 | Vitest + PGlite | tests unitarios y SQL aislados |
 | Node.js ≥ 22 y < 25 | CI usa Node 22 |
 
-## Arquitectura
-
-El navegador (PWA) y Telegram hablan con la misma app Next.js. Las páginas y las rutas `app/api/**` corren en Vercel. El estado vive en Supabase. Las cotizaciones salen de APIs externas y se persisten. Los crons de Vercel pegan a `/api/cron/*` con `CRON_SECRET`.
-
-```mermaid
-flowchart LR
-  PWA[Navegador / PWA]
-  TG[Telegram]
-  Next[Next.js — páginas y app/api]
-  Cron[Vercel Cron]
-  SB[(Supabase Postgres + Auth)]
-  FX[Proveedores de cotización]
-
-  PWA --> Next
-  TG --> Next
-  Cron --> Next
-  Next --> SB
-  Next --> FX
-```
-
-La UI no decide saldos: valida formato y muestra. La lógica de negocio está en `lib/services/*`. El saldo de cada cuenta lo aplica un trigger SQL (`update_account_balance`) en la misma transacción del movimiento.
-
-## Carpetas
+<details>
+<summary><strong>Carpetas</strong></summary>
 
 ```text
 app/            páginas (App Router) y rutas API
@@ -71,7 +112,10 @@ public/         PWA: manifest, íconos, service worker
 docs/           ADR, testing, material TIF
 ```
 
-## Cómo correrlo en local
+</details>
+
+<details>
+<summary><strong>Correrlo en local</strong></summary>
 
 Requisitos: Node.js ≥ 22 y < 25, npm, un proyecto Supabase.
 
@@ -98,6 +142,8 @@ Nombres de variables (ver [`.env.example`](./.env.example); no hay valores reale
 
 Webhook de Telegram (cuando la URL pública ya es real): `npm run telegram:webhook`.
 
+</details>
+
 ## Scripts
 
 ```bash
@@ -114,7 +160,7 @@ También: `npm run dev`, `npm start`, `npm run test:coverage`, `npm run test:bot
 
 Estrategia **basada en riesgo** ([ADR 0005](docs/adr/0005-estrategia-testing-risk-based.md)): se prioriza la aritmética monetaria (saldos, conversión, waterfall bi-moneda, gastos compartidos) sobre una pirámide completa de UI. Los unitarios están en `__tests__/` (Vitest, dobles de Supabase). `test:db` corre el trigger de saldo y otras invariantes SQL contra PGlite.
 
-GitHub Actions (`.github/workflows/ci.yml`), en cada push a `main` y en cada pull request, con Node 22:
+GitHub Actions ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)), en cada push a `main` y en cada pull request, con Node 22:
 
 1. `npm run lint`
 2. `npm run typecheck`
@@ -126,7 +172,7 @@ Un PR no se mergea con esos checks en rojo.
 
 ## Deploy
 
-Hosting en **Vercel** (región `gru1`). El deploy de `main` va a [https://zarix-phi.vercel.app](https://zarix-phi.vercel.app). Los crons están en `vercel.json` (horarios en UTC) y pegan a `/api/cron/*` con bearer `CRON_SECRET`:
+Hosting en **Vercel** (región `gru1`). `main` va a [https://zarix-phi.vercel.app](https://zarix-phi.vercel.app). Los crons están en `vercel.json` (UTC) y pegan a `/api/cron/*` con bearer `CRON_SECRET`. El esqueleto común (auth, cliente, errores, alerta al admin) está en `lib/cron/cron-job.ts`.
 
 | Ruta | Cron |
 | --- | --- |
@@ -139,5 +185,3 @@ Hosting en **Vercel** (región `gru1`). El deploy de `main` va a [https://zarix-
 | `/api/cron/subscription-grace` | `15 7 * * *` |
 | `/api/cron/budget-alerts` | `30 10 * * *` |
 | `/api/cron/rate-limit-purge` | `20 7 * * *` |
-
-El esqueleto común (auth, cliente, errores, alerta al admin) está en `lib/cron/cron-job.ts`.
