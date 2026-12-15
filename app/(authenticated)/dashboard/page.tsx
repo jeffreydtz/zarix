@@ -199,7 +199,15 @@ export default async function DashboardPage() {
               {upcoming ? <UpcomingRail items={upcoming} /> : <p role="status" className="card p-4">Próximos movimientos no disponibles.</p>}
             </MotionSection>
 
-            <MotionSection delay={0.14} intensity="normal" className="lg:col-span-12">
+            {quotes?.dolar.blue ? (
+              <MotionSection delay={0.14} intensity="subtle" className="lg:col-span-12">
+                <Suspense fallback={<div className="card h-80 animate-pulse-subtle bg-surface-soft" />}>
+                  <DashboardSpendingAnalyzerSection quotes={quotes} />
+                </Suspense>
+              </MotionSection>
+            ) : null}
+
+            <MotionSection delay={0.16} intensity="normal" className="lg:col-span-12">
               {realReturns ? (
                 <RealReturnsPanel report={realReturns} />
               ) : (
@@ -208,14 +216,6 @@ export default async function DashboardPage() {
                 </p>
               )}
             </MotionSection>
-
-            {quotes?.dolar.blue ? (
-              <MotionSection delay={0.16} intensity="subtle" className="lg:col-span-12">
-                <Suspense fallback={<div className="card h-80 animate-pulse-subtle bg-surface-soft" />}>
-                  <DashboardSpendingAnalyzerSection quotes={quotes} />
-                </Suspense>
-              </MotionSection>
-            ) : null}
 
             <DashboardMore>
               <MotionSection delay={0.2} intensity="subtle" className="lg:col-span-6">

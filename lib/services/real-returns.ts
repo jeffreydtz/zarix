@@ -331,5 +331,14 @@ export async function getRealReturnsReport(userId: string): Promise<RealReturnsR
       },
     },
     periods,
+    history: {
+      liquid: liquidPoints.filter(
+        (p): p is { dateISO: string; value: number } => p.value != null && Number.isFinite(p.value)
+      ),
+      investments: investmentArsPoints.filter(
+        (p): p is { dateISO: string; value: number } => p.value != null && Number.isFinite(p.value)
+      ),
+      inflation: inflacion.series,
+    },
   };
 }
