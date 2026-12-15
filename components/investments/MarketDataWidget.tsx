@@ -2,12 +2,12 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { motion, useReducedMotion } from 'framer-motion';
-import Image from 'next/image';
 import type {
   CryptoQuote,
   MarketDataClient,
   StockQuote,
 } from '@/lib/market-data-types';
+import { bundledMarketLogoSrc } from '@/lib/market-data/bundled-logos';
 import { loadMarketDataFromLocal, saveMarketDataToLocal } from '@/lib/market-data-local-cache';
 import { mergeMarketWithLocalSnapshot } from '@/lib/market-data-merge-local';
 import { maybeReduceTransition, motionTransition } from '@/lib/motion';
@@ -22,6 +22,40 @@ function ChangeBadge({ value }: { value: number }) {
     >
       {pos ? '▲' : '▼'} {Math.abs(value).toFixed(2)}%
     </span>
+  );
+}
+
+function MarketLogo({
+  symbol,
+  letter,
+  letterClass,
+  roundedClass,
+}: {
+  symbol: string;
+  letter: string;
+  letterClass: string;
+  roundedClass: string;
+}) {
+  const src = bundledMarketLogoSrc(symbol);
+  const [failed, setFailed] = useState(false);
+  if (!src || failed) {
+    return (
+      <div className={`w-7 h-7 flex items-center justify-center text-[10px] font-bold shrink-0 ${letterClass}`}>
+        {letter}
+      </div>
+    );
+  }
+  return (
+    // Local /public files: CSP img-src 'self'. onError hides a broken box.
+    // eslint-disable-next-line @next/next/no-img-element
+    <img
+      src={src}
+      alt=""
+      width={28}
+      height={28}
+      className={`w-7 h-7 shrink-0 object-contain bg-card ring-1 ring-border ${roundedClass}`}
+      onError={() => setFailed(true)}
+    />
   );
 }
 
@@ -62,20 +96,12 @@ function CryptoRow({
       whileHover={shouldReduceMotion ? undefined : { x: 2 }}
       className="flex items-center gap-3 py-2.5 border-b border-border/50 last:border-0 rounded-control px-2 hover:bg-surface-soft/75 transition-colors"
     >
-      {coin.image ? (
-        <Image
-          src={coin.image}
-          alt={coin.name}
-          width={28}
-          height={28}
-          className="rounded-full"
-          unoptimized
-        />
-      ) : (
-        <div className="w-7 h-7 rounded-full bg-secondary flex items-center justify-center text-xs font-bold">
-          {coin.symbol[0]}
-        </div>
-      )}
+      <MarketLogo
+        symbol={coin.symbol}
+        letter={coin.symbol.slice(0, 1)}
+        letterClass="rounded-full bg-secondary text-xs text-foreground"
+        roundedClass="rounded-full"
+      />
       <div className="flex-1 min-w-0">
         <div className="font-semibold text-sm text-foreground">{coin.symbol}</div>
         <div className="text-xs text-muted-foreground truncate">{coin.name}</div>
@@ -146,22 +172,12 @@ function StockRow({
         isIndex ? 'bg-accent-invest/10 -mx-4 px-4 border-accent-invest/20' : 'rounded-control px-2 hover:bg-surface-soft/75 transition-colors'
       }`}
     >
-      {stock.logoUrl ? (
-        <Image
-          src={stock.logoUrl}
-          alt=""
-          width={28}
-          height={28}
-          className="w-7 h-7 shrink-0 rounded-lg object-contain bg-card ring-1 ring-border"
-          unoptimized
-        />
-      ) : (
-        <div
-          className={`w-7 h-7 flex items-center justify-center text-[10px] font-bold shrink-0 ${iconClass}`}
-        >
-          {iconLetter}
-        </div>
-      )}
+      <MarketLogo
+        symbol={isIndex ? '' : displayTicker}
+        letter={iconLetter}
+        letterClass={iconClass}
+        roundedClass="rounded-lg"
+      />
       <div className="flex-1 min-w-0">
         <div className="flex items-center gap-2 min-w-0">
           <span className="font-semibold text-sm text-foreground truncate">
@@ -306,7 +322,7 @@ export default function MarketDataWidget() {
         </div>
         <div className="flex items-center gap-2 shrink-0 sm:pb-0.5">
           {lastUpdated && (
-            <span className="text-xs text-muted-foreground hidden sm:inline">Respuesta API {lastUpdated}</span>
+            <span className="text-xs text-muted-foreground hidden sm:inline">Última actualización {lastUpdated}</span>
           )}
           <button
             type="button"

@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import type { InvestmentType } from '@/types/database';
 import { initialsForAsset } from '@/lib/investments/asset-logo';
+import { bundledMarketLogoSrc } from '@/lib/market-data/bundled-logos';
 
 interface AssetLogoProps {
   type: InvestmentType;
@@ -14,9 +15,10 @@ interface AssetLogoProps {
 export default function AssetLogo({ type, ticker, name, size = 40 }: AssetLogoProps) {
   const [failed, setFailed] = useState(false);
   const initials = initialsForAsset(name, ticker);
+  const bundled = bundledMarketLogoSrc(ticker);
   const src =
     ticker && !failed
-      ? `/api/investments/logo?type=${encodeURIComponent(type)}&ticker=${encodeURIComponent(ticker)}`
+      ? bundled ?? `/api/investments/logo?type=${encodeURIComponent(type)}&ticker=${encodeURIComponent(ticker)}`
       : null;
 
   return (
