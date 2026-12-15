@@ -1,4 +1,4 @@
-> Actualización 14/10/2026: [verificación nativa y recuperación Auth/Storage ejecutadas](../tif/v2.13/evidence/technical-20261013/native/README.md). El cuerpo siguiente conserva el alcance y los resultados históricos del 09/10; las nuevas fases y sus límites están en ese informe.
+> Actualización 14/10/2026: verificación nativa y recuperación Auth/Storage ejecutadas. El cuerpo siguiente conserva el alcance y los resultados históricos del 09/10.
 
 # Verificación SQL y recuperación aislada
 
@@ -90,7 +90,7 @@ Corrida del 9 de octubre de 2026, 04:43:45 UTC: **128/128 comprobaciones aprobad
 
 La restauración comparó 28 tablas con registros: 27 de aplicación y el fixture `auth.users`. Archivo físico: 5.172.480 bytes. SHA256 del archivo: `fdfaa09aa67b51bb53d2055546751fc402b36f103150b4f95be26902768d484a`. SHA256 del catálogo: `c750ee11007c7865ea1c961741001a8f7e3bf74e7884011b8b17b283480fee84`.
 
-El [reporte de esa corrida](isolated-database-verification.json) incluye cada resultado y hashes de todas las fuentes. Es una copia exacta del [reporte del agregado final](../tif/v2.13/evidence/technical-20261009/database-verification.json), cuya verificación registró fuentes estables durante toda la ejecución. Una corrida posterior genera su propio reporte y archivo; timestamps, UUIDs y checksum del backup pueden cambiar. El tiempo observado de restauración del fixture no es un RTO de producción.
+Una corrida posterior genera su propio reporte; timestamps, UUIDs y checksum del backup pueden cambiar. El tiempo observado de restauración del fixture no es un RTO de producción.
 
 ## Procedimiento nativo preparado, pendiente de ejecución
 

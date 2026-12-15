@@ -3,7 +3,7 @@
 # GUÍA DE DEFENSA — Zarix TIF (documento + código, de pe a pa)
 
 > Objetivo: que puedas responder **cualquier** pregunta del profesor sobre el TIF
-> (`Zarix_TIF_Jeffrey_Dietz.docx` v2.1) y sobre el codebase, incluyendo pedidos de
+> (`docs/tif/Zarix_TIF_Jeffrey_Dietz.docx` v2.1) y sobre el codebase, incluyendo pedidos de
 > cambios de diseño. Cada afirmación referencia el archivo real del repo.
 >
 > Estructura: §1 qué es Zarix en 1 minuto · §2 el documento sección por sección ·

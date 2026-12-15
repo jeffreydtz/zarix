@@ -1,5 +1,7 @@
 # Verificación técnica aislada del 9 de octubre de 2026
 
+> Los dumps de corridas (JSON/logs) enlazados abajo se retiraron del repositorio. Este informe se conserva como resumen.
+
 ## Estado de entrega
 
 **Entrega técnica parcial, PR en borrador. No constituye aceptación integral ni autorización de despliegue.** El alcance conserva exactamente CU001–CU004. Las pruebas de SQL y los dobles explícitos no sustituyen los recorridos autenticados UI→API→DB, proveedores de prueba reales ni una recuperación completa de Supabase Auth/Storage.

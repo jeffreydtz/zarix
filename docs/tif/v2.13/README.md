@@ -1,8 +1,8 @@
 # ZARIX TFI v2.13
 
-> Estado técnico vigente del 15/10/2026: [CNF-11 ejecutado y revisado](evidence/technical-20261015/implementation-gap-closure/cnf11-extension/README.md) sobre producto exacto `f5f362e`, con proveedores dobles y límites explícitos. La [matriz nueva](evidence/technical-20261015/implementation-gap-closure/cnf11-extension/case-traceability-cnf11.csv) tiene **239 PASS/1 FAIL/33 BLOCKED**. Se conservan los [seis gates PASS y 1037 pruebas/105 archivos](evidence/technical-20261015/implementation-gap-closure/README.md) del checkpoint anterior; el suplemento sólo agrega evidencia y una corrección del arnés. Respaldo privado retenido y procesos propios detenidos. La entrega sigue parcial, con PR en borrador, sin fusión ni despliegue. Las secciones inferiores conservan la entrega académica histórica del 6/8 de octubre; sus conteos y pendientes no sustituyen el estado técnico nuevo.
+> Estado técnico vigente del 15/10/2026 (resumen): CNF-11 sobre producto `f5f362e`, con proveedores dobles y límites explícitos. Los dumps de corridas (JSON/logs/PNG de octubre 2026) se retiraron del repositorio; quedan este resumen, el plan y las figuras. La entrega sigue parcial. Las secciones inferiores conservan la entrega académica histórica del 6/8 de octubre; sus conteos y pendientes no sustituyen el estado técnico nuevo.
 
-Presentación compacta del 8 de octubre de 2026: Word de 122 páginas (antes 198), con 37 figuras centrales y un catálogo que enlaza las 101 figuras completas del anexo digital. Se conservan cuatro CU, capítulos, tablas y cifras; se corrigieron contradicciones de la política Free/Premium, referencias al anexo y comandos de prueba. Las reglas comerciales siguen siendo hipótesis, pendientes de enforcement y validación. La fecha y versión están en la ficha interna, no en la portada. Extraer el paquete completo para consultar los enlaces relativos. Ver ANEXO-digital.md y evidence/qa_compacto_final.json.
+Presentación compacta del 8 de octubre de 2026: Word de 122 páginas (antes 198), con 37 figuras centrales y un catálogo que enlaza las 101 figuras completas del anexo digital. Se conservan cuatro CU, capítulos, tablas y cifras; se corrigieron contradicciones de la política Free/Premium, referencias al anexo y comandos de prueba. Las reglas comerciales siguen siendo hipótesis, pendientes de enforcement y validación. La fecha y versión están en la ficha interna, no en la portada. Extraer el paquete completo para consultar los enlaces relativos. Ver ANEXO-digital.md.
 
 Esta es la revisión canónica del trabajo académico del 6 de octubre de 2026. Sustituye para esta entrega los catálogos de CU y resultados históricos de docs/tif, docs/testing, EV-COD y la guía de defensa anteriores. Las fuentes completas del plan, checklist y diagramas se integran en esta carpeta.
 
@@ -17,7 +17,7 @@ Transferencias, OCR, Telegram, recurrencias, cuotas, presupuestos, importación 
 
 ## Evidencia ejecutada
 
-Node 22.17.0, Next.js 15.5.27 y Vitest 5.0.3. La suite local ejecutó 304 pruebas en 32 archivos; SQL aislado ejecutó 28 casos monetarios y 11 casos de gastos compartidos. Compilación de producción, TypeScript y lint aprobaron. Ver evidence/verification.json, vitest-results.json, sql-tests.log, production-build.log y coverage-summary.json. La cobertura general es del conjunto instrumentado en vitest.config.ts; no mide toda la aplicación. El calendario recurrente cubre sus 30 ramas instrumentadas; no implica cobertura completa de condiciones o caminos del producto.
+Node 22.17.0, Next.js 15.5.27 y Vitest 5.0.3. La suite local ejecutó 304 pruebas en 32 archivos; SQL aislado ejecutó 28 casos monetarios y 11 casos de gastos compartidos. Compilación de producción, TypeScript y lint aprobaron. La cobertura general es del conjunto instrumentado en vitest.config.ts; no mide toda la aplicación. El calendario recurrente cubre sus 30 ramas instrumentadas; no implica cobertura completa de condiciones o caminos del producto.
 
 ## Migraciones y puesta en funcionamiento
 
@@ -41,4 +41,4 @@ Para repetir controles: npm ci; npm test -- --coverage; npm run test:db; npm run
 
 [Plan editable Word](ZARIX-Plan-de-Desarrollo-Tecnologico-v2.13.docx), [plan consultable](plan.md), [modelo financiero](ZARIX-Modelo-financiero-v2.13.xlsx), [matriz de negocio](matriz_negocio_v2.13.md), [checklist](checklist_final.md) y [guía de defensa](guia_defensa_v2.13.md).
 
-Las figuras están divididas para lectura impresa y pertenecen a los mismos cuatro casos de uso. El SVG/PNG incorporado se conserva en figures y su fuente DOT/Mermaid en diagramas. Un prototipo propuesto no sustituye la revisión con usuarios. Los archivos de evidence distinguen resultados anteriores a la corrección, corridas selectivas y corrida general final.
+Las figuras están divididas para lectura impresa y pertenecen a los mismos cuatro casos de uso. El SVG/PNG incorporado se conserva en figures y su fuente DOT/Mermaid en diagramas. Un prototipo propuesto no sustituye la revisión con usuarios.
