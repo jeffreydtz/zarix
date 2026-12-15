@@ -1,248 +1,187 @@
-# Zarix
+<p align="center">
+  <img src="public/logo-formats/logo.svg" alt="Zarix" width="120" height="120">
+</p>
 
-Zarix es una app de finanzas personales para uso individual, enfocada en Argentina.
+<h1 align="center">Zarix</h1>
 
-> Control simple, rapido y visual de tu dinero en un solo lugar.
+<p align="center">
+  <strong>Tu patrimonio real, con cotización, fecha y fuente.</strong><br>
+  PWA de finanzas personales para Argentina.
+</p>
 
-## Indice
+<p align="center">
+  <a href="https://zarix-phi.vercel.app">zarix-phi.vercel.app</a>
+  ·
+  <a href="https://t.me/zarixjdbot">@zarixjdbot</a>
+</p>
 
-- [Que es Zarix](#que-es-zarix)
-- [Secciones principales](#secciones-principales)
-- [Stack tecnologico](#stack-tecnologico)
-- [Arquitectura y flujo](#arquitectura-y-flujo)
-- [Instalacion local](#instalacion-local)
-- [Variables de entorno](#variables-de-entorno)
-- [Testing](#testing)
-- [CI](#ci)
-- [Buenas practicas de seguridad](#buenas-practicas-de-seguridad)
-- [FAQ](#faq)
+<p align="center">
+  <a href="https://github.com/jeffreydtz/zarix/actions/workflows/ci.yml"><img src="https://github.com/jeffreydtz/zarix/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <img src="https://img.shields.io/badge/Next.js-15.5.28-black?logo=nextdotjs&logoColor=white" alt="Next.js">
+  <img src="https://img.shields.io/badge/TypeScript-5.5-3178C6?logo=typescript&logoColor=white" alt="TypeScript">
+  <img src="https://img.shields.io/badge/Supabase-Postgres-3FCF8E?logo=supabase&logoColor=white" alt="Supabase">
+  <img src="https://img.shields.io/badge/Tailwind_CSS-3.4-06B6D4?logo=tailwindcss&logoColor=white" alt="Tailwind CSS">
+  <a href="https://zarix-phi.vercel.app"><img src="https://img.shields.io/badge/Vercel-gru1-black?logo=vercel&logoColor=white" alt="Vercel"></a>
+  <a href="https://t.me/zarixjdbot"><img src="https://img.shields.io/badge/Telegram-%40zarixjdbot-26A5E4?logo=telegram&logoColor=white" alt="Telegram"></a>
+</p>
 
-## Que es Zarix
+## Qué es y qué problema resuelve
 
-La web de Zarix te permite:
+En Argentina la plata está partida: pesos, dólares, blue / MEP / CCL, banco, Mercado Pago, tarjeta en cuotas e inversiones. Zarix junta movimientos, cuentas, presupuestos e inversiones en un solo panel y muestra el patrimonio con la cotización, la fecha y la fuente de cada importe. No custodia fondos ni da asesoramiento: es un libro de cuentas, no un banco ni un bróker.
 
-- ver tu patrimonio y saldos en un dashboard claro,
-- registrar y editar movimientos,
-- administrar cuentas y categorias,
-- seguir inversiones,
-- consultar cotizaciones y mercados,
-- dividir gastos con amigos (grupos compartidos estilo Tricount),
-- importar y exportar tus datos.
+## Funciones
 
-## Secciones principales
+| | Qué | Cómo |
+| :---: | --- | --- |
+| 🏠 | **Dashboard** | Patrimonio líquido, flujo del mes, últimos movimientos, tarjetas (cierre, cuotas, deuda) y rendimiento real frente a inflación, MEP, CCL y benchmarks. No recomienda inversiones. |
+| 💸 | **Gastos y presupuestos** | Alta, edición y baja de gastos, ingresos y transferencias (ARS, USD, EUR). Presupuestos por categoría y mes, con aviso al umbral y al 100 %. |
+| 📈 | **Inversiones** | Portafolio (acciones ARG, CEDEAR, USA, FCI, plazos, crypto) con P&L. Si falta la serie de comparación, esa métrica se muestra como no disponible. |
+| 💱 | **Mercados** | Dólar (blue, oficial, MEP, CCL), crypto y cotizaciones de activos vía CriptoYa, DolarApi, CoinGecko y Yahoo Finance (Stooq como respaldo en algunos caminos de UI). |
+| 💬 | **Bot de Telegram** | Texto, foto de ticket y nota de voz. Vinculación por código de un solo uso desde Configuración. Bot de producción: [@zarixjdbot](https://t.me/zarixjdbot). |
+| 📄 | **Carga de resúmenes** | PDF o CSV del extracto o de la cuenta (`/api/ingest/statement`). También hay ingest por correo y por Wallet si están configurados. |
+| 🔔 | **Alertas** | Crons de presupuesto y vencimientos; resúmenes semanal y mensual; recurrentes; snapshot de patrimonio; actualización de precios. |
 
-### Dashboard
-- Resumen de patrimonio liquido y total, con rendimiento real vs IPC, MEP, CCL y benchmarks (sin recomendar inversiones).
-- Cotizaciones de dolar y crypto.
-- Ultimos movimientos.
-- Estado general de tarjetas, con resumen proyectado por cierre, cuotas pendientes y deuda futura en ARS/USD.
+También: cuentas (tarjetas bi-moneda), categorías, planes recurrentes, gastos compartidos por link (el invitado no necesita cuenta), análisis, importación/exportación, PWA instalable y cola local si se corta internet.
 
-### Movimientos
-- Alta, edicion y eliminacion de gastos/ingresos/transferencias.
-- Filtros por fecha, cuenta, categoria y tipo.
+## Arquitectura
 
-### Cuentas
-- Gestion de cuentas (banco, efectivo, tarjetas, billeteras, inversiones).
-- Soporte de tarjetas bi-moneda.
-- Saldos negativos permitidos.
+El navegador (PWA) y Telegram hablan con la misma app Next.js. Las páginas y las rutas `app/api/**` corren en Vercel (`gru1`). El estado vive en Supabase. Las cotizaciones salen de APIs externas y se persisten. Los crons pegan a `/api/cron/*` con `CRON_SECRET`.
 
-### Inversiones
-- Portafolio con posiciones y P&L.
-- Vista de mercado para USA y Merval.
-
-### Analisis
-- Graficos de gastos por categoria.
-- Tendencia mensual.
-- Flujo de caja.
-- Top de gastos para detectar desbalances.
-
-### Presupuestos y recurrentes
-- Presupuestos por categoria.
-- Reglas de movimientos recurrentes.
-
-### Gastos compartidos
-- Grupos para dividir gastos entre varias personas (viajes, asados, hogar).
-- Los invitados NO necesitan cuenta: entran con un link e indican nombre + email o telefono.
-- Cada gasto registra quien pago y entre quienes se divide (partes iguales).
-- Saldos por persona y sugerencia de pagos para saldar cuentas (quien le paga a quien).
-
-### Configuracion
-- Preferencias de usuario.
-- Importacion y exportacion de datos (CSV/JSON/backup).
-
-## Stack tecnologico
-
-- **Frontend**: Next.js 15.5.27, React 18, Tailwind CSS, Recharts.
-- **Backend/Data**: Supabase (PostgreSQL + Auth + APIs).
-- **Automatizaciones**: Telegram Bot (Telegraf), scripts Node/TS.
-- **Integraciones**: cotizaciones y mercado (Yahoo Finance y fuentes externas).
-- **Validacion**: Zod. Estado de UI local (`useState`); Server Components para datos. No hay store global.
-
-## Arquitectura y flujo
-
-### Vista general
+La UI no decide saldos: valida formato y muestra. La lógica está en `lib/services/*`. El saldo de cada cuenta lo aplica el trigger SQL `update_account_balance` en la misma transacción del movimiento.
 
 ```mermaid
-flowchart LR
-    U[Usuario] --> W[Web App - Next.js]
-    U --> T[Bot Telegram]
-    W --> S[(Supabase / Postgres)]
-    T --> A[API interna]
-    A --> S
-    W --> M[Servicios de mercado]
+flowchart TB
+  subgraph clientes ["Clientes"]
+    PWA["Navegador / PWA"]
+    TG["Telegram"]
+  end
+
+  subgraph nextjs ["Next.js en Vercel"]
+    Pages["app/ páginas"]
+    API["app/api"]
+    Cron["Vercel Cron"]
+  end
+
+  subgraph datos ["Datos"]
+    SB[("Supabase Postgres + Auth")]
+  end
+
+  subgraph externos ["Externos"]
+    FX["CriptoYa, DolarApi, CoinGecko, Yahoo"]
+  end
+
+  PWA --> Pages
+  PWA --> API
+  TG --> API
+  Cron --> API
+  Pages --> SB
+  API --> SB
+  API --> FX
+  Pages --> FX
 ```
 
-### Flujo simplificado de un movimiento
+## Stack
 
-```mermaid
-sequenceDiagram
-    participant U as Usuario
-    participant UI as Interfaz Zarix
-    participant API as API/Server Actions
-    participant DB as Supabase Postgres
+| Pieza | En el repo |
+| --- | --- |
+| Next.js 15.5.28 (App Router), React 18 | `app/`, `components/` |
+| TypeScript 5.5, Tailwind CSS 3.4, Recharts, Framer Motion | UI, gráficos, motion |
+| Supabase (Postgres + Auth + RLS) | `supabase/schema.sql`, `supabase/migrations/` |
+| Vercel (región `gru1`) | hosting + crons en `vercel.json` |
+| Telegraf | bot de Telegram |
+| Zod | validación |
+| Vitest + PGlite | tests unitarios y SQL aislados |
+| Node.js ≥ 22 y < 25 | CI usa Node 22 |
 
-    U->>UI: Carga gasto/ingreso
-    UI->>API: Envia datos validados
-    API->>DB: Inserta movimiento
-    DB-->>API: OK
-    API-->>UI: Estado actualizado
-    UI-->>U: Dashboard recalculado
-```
-
-### Mapa funcional rapido
+<details>
+<summary><strong>Carpetas</strong></summary>
 
 ```text
-Zarix
-├── Dashboard
-├── Movimientos
-├── Cuentas y Tarjetas
-├── Inversiones
-├── Analisis
-├── Gastos compartidos (publico via link)
-└── Import / Export
+app/            páginas (App Router) y rutas API
+components/     UI: dashboard, gastos, inversiones, landing, settings
+lib/            dominio: auth, FX, cron, bot, cotizaciones
+lib/services/   cuentas, movimientos, presupuestos, patrimonio, inversiones
+lib/telegram/   webhook, handlers, alta de movimientos desde el bot
+lib/ai/         interpretación de texto/foto/voz y tools del bot
+middleware.ts   sesión Supabase y rutas privadas
+supabase/       schema, migraciones, seed
+__tests__/      Vitest (lógica monetaria, FX, rutas, bot)
+scripts/        test:db (PGlite) y utilidades
+public/         PWA: manifest, íconos, service worker
+.github/        CI (GitHub Actions)
+docs/           ADR, testing, material TIF
 ```
 
-## Instalacion local
+</details>
 
-### 1) Requisitos
+<details>
+<summary><strong>Correrlo en local</strong></summary>
 
-- Node.js >=22 y <25 (CI: Node 22)
-- npm 9+
-- Proyecto Supabase configurado
-
-### 2) Levantar el proyecto
+Requisitos: Node.js ≥ 22 y < 25, npm, un proyecto Supabase.
 
 ```bash
+cp .env.example .env.local   # completar nombres; nunca commitear valores
 npm install
 npm run dev
 ```
 
-### 3) Scripts utiles
+Nombres de variables (ver [`.env.example`](./.env.example); no hay valores reales en el repo):
+
+- **App:** `NEXT_PUBLIC_APP_URL`
+- **Supabase (requeridas):** `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`
+- **Crons (requerida en prod):** `CRON_SECRET`
+- **Telegram:** `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET`, `TELEGRAM_MEDIA_TIMEOUT_MS`, `TELEGRAM_SEND_TIMEOUT_MS`, `TELEGRAM_ADMIN_CHAT_ID`
+- **Gemini (opcional; el usuario puede cargar su propia key):** `GEMINI_API_KEY`, `GEMINI_MODEL_FULL`, `GEMINI_MODEL_LITE`, `GEMINI_MODEL_FALLBACK`, `GEMINI_TIMEOUT_MS`, `GEMINI_MEDIA_TIMEOUT_MS`
+- **Mercado Pago:** `MP_ACCESS_TOKEN`, `MP_WEBHOOK_SECRET`, `MP_API_BASE_URL`, `MP_SUBSCRIPTION_AMOUNT`, `MP_SUBSCRIPTION_CURRENCY`, `MP_SUBSCRIPTION_REASON`, `MP_SUBSCRIPTION_BACK_URL`, `MP_SUBSCRIPTION_PLANS_JSON`
+- **Benchmarks (opcionales):** `BENCHMARK_PLAZO_FIJO_TNA`, `BENCHMARK_CAUCION_TNA`, `BENCHMARK_FCI_MM_TICKER`
+- **Mercado / FX (opcionales, hay defaults en código):** `DOLARAPI_URL`, `CRIPTOYA_API_URL`, `COINGECKO_API_URL`, `EXCHANGE_RATE_CACHE_TTL`, `EXCHANGE_RATE_MAX_AGE_SECONDS`, `EXCHANGE_RATE_MARKET_MAX_AGE_SECONDS`, `MARKET_DATA_TIMEOUT_MS`
+- **Solo desarrollo:** `ALLOW_DEV_LOGIN`, `DEV_LOGIN_SECRET`
+- **Otras:** `COMPARE_USER_ID`, `SUPABASE_JWT_SECRET`, `ZARIX_SECRETS_MASTER_KEY`, `ZARIX_AUDIT_IP_PEPPER`, `INBOUND_EMAIL_WEBHOOK_SECRET`, `INBOUND_EMAIL_DOMAIN`, `ZARIX_MCP_OAUTH_ENABLED`, `ZARIX_OAUTH_ISSUER`
+
+`NEXT_PUBLIC_*` va al bundle del navegador: no pongas secretos ahí. En producción, `NEXT_PUBLIC_APP_URL` tiene que ser `https://zarix-phi.vercel.app`; si falta, `/auth/callback` falla y los metadatos OG apuntan a localhost. Sin `CRON_SECRET`, `/api/cron/*` responde 401.
+
+Webhook de Telegram (cuando la URL pública ya es real): `npm run telegram:webhook`.
+
+</details>
+
+## Scripts
 
 ```bash
-npm run build            # build de produccion
-npm run lint             # chequeo de codigo
-npm run db:push          # aplica cambios de DB en Supabase
-npm run db:reset         # resetea DB local/sandbox
-npm run telegram:webhook # configura webhook de Telegram
+npm run lint        # ESLint (next lint)
+npm run typecheck   # tsc --noEmit
+npm test            # Vitest
+npm run test:db     # regresión SQL aislada (PGlite)
+npm run build       # build de producción
 ```
 
-## Variables de entorno
+También: `npm run dev`, `npm start`, `npm run test:coverage`, `npm run test:bot` (smoke manual del bot).
 
-Todas las variables estan documentadas en [`.env.example`](./.env.example) (placeholders,
-sin valores reales). Copia ese archivo a `.env.local` y completa los valores.
+## Testing y CI
 
-**Produccion:** `NEXT_PUBLIC_APP_URL` tiene que ser la origin publica (hoy
-`https://zarix-phi.vercel.app`). Sin ella, `/auth/callback` falla y los metadatos
-OG apuntan a localhost.
+Estrategia **basada en riesgo** ([ADR 0005](docs/adr/0005-estrategia-testing-risk-based.md)): se prioriza la aritmética monetaria (saldos, conversión, waterfall bi-moneda, gastos compartidos) sobre una pirámide completa de UI. Los unitarios están en `__tests__/` (Vitest, dobles de Supabase). `test:db` corre el trigger de saldo y otras invariantes SQL contra PGlite.
 
-Grupos:
+GitHub Actions ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)), en cada push a `main` y en cada pull request, con Node 22:
 
-- **Supabase** (requeridas): `NEXT_PUBLIC_SUPABASE_URL`,
-  `NEXT_PUBLIC_SUPABASE_ANON_KEY` (ambas expuestas al cliente, el acceso lo
-  limita RLS) y `SUPABASE_SERVICE_ROLE_KEY` (solo server, secreta).
-- **Telegram** (requeridas para el bot): `TELEGRAM_BOT_TOKEN`,
-  `TELEGRAM_WEBHOOK_SECRET`.
-- **Google Gemini** (opcional, con BYO-key por usuario): `GEMINI_API_KEY`
-  (fallback del server), `GEMINI_MODEL_FULL`, `GEMINI_MODEL_LITE`,
-  `GEMINI_MODEL_FALLBACK` (default `gemini-3.5-flash-lite`; used once on 429).
-- **Mercado Pago / billing** (requeridas para cobrar): `MP_ACCESS_TOKEN`,
-  `MP_WEBHOOK_SECRET` y los `MP_SUBSCRIPTION_*` / `MP_API_BASE_URL` (opcionales,
-  con defaults).
-- **Datos de mercado** (opcionales, tienen default): `DOLARAPI_URL`,
-  `CRIPTOYA_API_URL`, `COINGECKO_API_URL`, `EXCHANGE_RATE_CACHE_TTL`. Yahoo
-  Finance y Stooq no necesitan key.
-- **App / ops**: `CRON_SECRET` (requerida en prod: sin ella los `/api/cron/*`
-  quedan cerrados), `DEV_LOGIN_SECRET` + `ALLOW_DEV_LOGIN` (login de desarrollo),
-  `NEXT_PUBLIC_APP_URL`, `COMPARE_USER_ID`.
-- **Inbound email** (opcional): `INBOUND_EMAIL_WEBHOOK_SECRET`,
-  `INBOUND_EMAIL_DOMAIN`. Sin el secreto, `POST /api/ingest/email` queda en 503.
-  No se crea la cuenta del proveedor (Resend u otro) desde el repo.
+1. `npm run lint`
+2. `npm run typecheck`
+3. `npm run test:coverage`
+4. `npm run test:db`
+5. `npm run build`
 
-> Las variables `NEXT_PUBLIC_*` se exponen en el bundle del navegador: nunca
-> pongas secretos ahi.
+Un PR no se mergea con esos checks en rojo.
 
-## Testing
+## Deploy
 
-Los tests corren con **Vitest**:
+Hosting en **Vercel** (región `gru1`). `main` va a [https://zarix-phi.vercel.app](https://zarix-phi.vercel.app). Los crons están en `vercel.json` (UTC) y pegan a `/api/cron/*` con bearer `CRON_SECRET`. El esqueleto común (auth, cliente, errores, alerta al admin) está en `lib/cron/cron-job.ts`.
 
-```bash
-npm test
-```
-
-La suite sigue una estrategia **basada en riesgo** (ver `docs/adr/0005-...`):
-se prioriza la logica monetaria pura (calculo de saldos, waterfall multi-moneda,
-settlements de gastos compartidos) por sobre una piramide de tests completa,
-razonable para un proyecto unipersonal. `npm run test:bot` sigue disponible como
-smoke test manual del flujo de Telegram.
-
-## CI
-
-Hay integracion continua con **GitHub Actions**: en cada push y pull request se
-ejecuta lint + typecheck + tests + build. Un PR no se mergea con esos checks en
-rojo.
-
-## Buenas practicas de seguridad
-
-Para compartir este repositorio o mostrarlo publicamente sin comprometer tus datos:
-
-- No subir secretos a Git (`.env`, tokens, claves privadas, credenciales de bot).
-- Usar variables de entorno para keys y URLs sensibles.
-- Nunca hardcodear IDs de cuentas reales, usuarios reales ni movimientos reales.
-- Anonimizar cualquier CSV/JSON de ejemplo antes de compartirlo.
-- Mantener politicas de acceso en Supabase (Auth + RLS cuando aplique).
-- Revisar logs y scripts para evitar `console.log` con informacion sensible.
-- Definir `CRON_SECRET` en produccion: sin valor, los endpoints `/api/cron/*` quedan cerrados (no usar `Bearer undefined`).
-- El login de desarrollo (`/api/auth/dev-login`) en produccion responde 404 salvo que configures explicitamente `ALLOW_DEV_LOGIN=true` (solo si lo necesitas y con `DEV_LOGIN_SECRET` fuerte).
-
-> Los placeholders viven en `.env.example` (trackeado). `.env.local` no se sube.
-
-## Funcionalidad base
-
-- Registro manual en web.
-- Soporte de carga por bot de Telegram (texto, voz y foto de tickets).
-- Bot con consultas y altas de recurrentes por lenguaje natural.
-- Parseo de tickets por imagen (con confirmacion).
-- Multi-moneda: ARS, USD, USDT, BTC, ETH.
-- Gastos compartidos con acceso por link (sin cuenta para invitados).
-
-## FAQ
-
-### Para quien esta pensada Zarix?
-Para una persona que quiere controlar sus finanzas de forma simple y rapida.
-
-### Puedo usarla desde celular?
-Si, esta optimizada para mobile y se puede usar como PWA.
-
-### Puedo importar movimientos que ya tengo?
-Si, podes importar desde CSV o JSON.
-
-### Puedo exportar mi informacion?
-Sí, podés exportar transacciones y cinco tablas de datos personales. Esa exportación no restaura el esquema, Auth ni Storage; ver el procedimiento técnico de recuperación.
-
-### Tiene soporte para inversiones?
-Si, incluye portafolio y seguimiento de rendimiento.
-
-## Trabajo Final de Ingeniería
-
-El documento TIF vigente está en [docs/tif/Zarix_TIF_Jeffrey_Dietz.docx](docs/tif/Zarix_TIF_Jeffrey_Dietz.docx). Las fuentes de diagramas actuales están en [docs/tif/v2.28](docs/tif/v2.28/README.md). Las figuras v2.13 que v2.28 todavía cita están en [docs/tif/v2.13](docs/tif/v2.13/README.md). El alcance académico final tiene exactamente cuatro casos de uso.
+| Ruta | Cron |
+| --- | --- |
+| `/api/cron/weekly-summary` | `0 9 * * 1` |
+| `/api/cron/monthly-summary` | `0 9 1 * *` |
+| `/api/cron/recurring` | `0 8 * * *` |
+| `/api/cron/maturity-alerts` | `0 9 * * *` |
+| `/api/cron/update-prices` | `0 10 * * *` |
+| `/api/cron/net-worth-snapshot` | `30 10 * * *` |
+| `/api/cron/subscription-grace` | `15 7 * * *` |
+| `/api/cron/budget-alerts` | `30 10 * * *` |
+| `/api/cron/rate-limit-purge` | `20 7 * * *` |
