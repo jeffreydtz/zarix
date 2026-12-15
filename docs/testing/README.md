@@ -1,4 +1,4 @@
-> **Referencia histórica.** La entrega vigente y sus cuatro CU se encuentran en [v2.13](../tif/v2.13/README.md). Este catálogo y sus resultados conservan el contexto anterior.
+> **Referencia histórica.** El documento TIF vigente está en [docs/tif/Zarix_TIF_Jeffrey_Dietz.docx](../tif/Zarix_TIF_Jeffrey_Dietz.docx). Este catálogo y sus resultados conservan el contexto anterior de CFG/cobertura.
 
 # Structural testing evidence (SAP-TFI-2026)
 

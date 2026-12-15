@@ -1,4 +1,4 @@
-> **Referencia histórica.** Para la entrega v2.13 del 6 de octubre de 2026, el alcance final, las versiones y los resultados vigentes están en [docs/tif/v2.13](tif/v2.13/README.md). Los CU y mediciones que siguen pertenecen al relevamiento anterior y no acreditan la nueva revisión.
+> **Referencia histórica.** El documento TIF vigente está en [docs/tif/Zarix_TIF_Jeffrey_Dietz.docx](tif/Zarix_TIF_Jeffrey_Dietz.docx). Las figuras que aún coinciden con v2.13 siguen en [docs/tif/v2.13](tif/v2.13/README.md). Los CU y mediciones que siguen pertenecen al relevamiento anterior y no acreditan la revisión impresa.
 
 # GUÍA DE DEFENSA — Zarix TIF (documento + código, de pe a pa)
 
