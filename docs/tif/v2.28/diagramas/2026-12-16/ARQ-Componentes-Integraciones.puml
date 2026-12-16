@@ -1,0 +1,155 @@
+@startuml ARQ-Componentes-Integraciones
+' ═══════════════════════════════════════════════════════════════════════
+' ZARIX · Anexo E · Componentes e integraciones externas
+' Código de referencia: github.com/jeffreydtz/zarix, commit c9a8906.
+'
+' De dónde sale cada elemento
+'   Vercel / Next.js 15.5.28   package.json, next.config.js, app/**
+'   API App Router             app/api/**/route.ts
+'   MCP / REST v1              app/api/mcp/route.ts, app/api/v1/tools/**
+'   Ingest                     app/api/ingest/{wallet,email,statement}
+'   Telegram                   app/api/telegram/webhook/**, lib/telegram/bot.ts
+'   Cron                       vercel.json (9 rutas) + CronJob Template Method
+'                              (lib/cron/cron-job.ts). Existe además
+'                              /api/cron/notification-outbox, no listada en
+'                              vercel.json.
+'   PAT / bandeja / registro   lib/services/personal-access-tokens.ts,
+'                              lib/services/pending-inbox.ts,
+'                              lib/ai/registry/execute.ts
+'   Supabase                   @supabase/ssr + @supabase/supabase-js:
+'                              Auth JWT, PostgreSQL+RLS, Storage, Vault
+'                              (lib/secrets/user-secrets.ts)
+'   Gemini                     @google/genai (lib/ai/gemini.ts)
+'   Mercado Pago               lib/services/mercado-pago-service.ts,
+'                              app/api/webhooks/mercado-pago
+'   Cotizaciones               lib/services/cotizaciones.ts
+'                              (CriptoYa, DolarAPI, cache en DB)
+'   Mercados                   yahoo-finance2, Stooq, CoinGecko, CAFCI,
+'                              Data912, panel IOL (lib/market-data/**)
+'   Índices AR                 api.argentinadatos.com (inflación, plazo fijo)
+'
+' Pruebas: mcp-rest-v1, personal-access-tokens, user-secrets-fail-closed,
+' wallet-ingest-http-decimals, iol-import-route, cafci-client.
+' ═══════════════════════════════════════════════════════════════════════
+
+skinparam shadowing false
+skinparam defaultFontName Arial
+skinparam defaultFontSize 11
+skinparam linetype ortho
+skinparam backgroundColor white
+skinparam dpi 180
+skinparam TitleFontSize 16
+skinparam TitleFontStyle plain
+skinparam ArrowColor #334155
+skinparam ArrowFontColor #475569
+skinparam ArrowThickness 1.2
+skinparam component {
+  BackgroundColor #F0FDF4
+  BorderColor #16A34A
+  FontColor #052E16
+}
+skinparam database {
+  BackgroundColor #DCFCE7
+  BorderColor #16A34A
+  FontColor #064E3B
+}
+skinparam cloud {
+  BackgroundColor #EFF6FF
+  BorderColor #3B82F6
+  FontColor #1E3A8A
+}
+skinparam package {
+  BackgroundColor #F8FAFC
+  BorderColor #16A34A
+  FontColor #064E3B
+  FontStyle bold
+}
+skinparam note {
+  BackgroundColor #FEFCE8
+  BorderColor #EAB308
+  FontColor #713F12
+}
+skinparam componentStyle uml2
+
+title ZARIX — Componentes e integraciones externas
+
+package "Vercel (Next.js 15.5.28)" {
+  component "PWA App Router\napp/(authenticated)/**" as Pwa
+  component "API autenticada\napp/api/**" as Api
+  component "MCP Streamable HTTP\n/api/mcp" as Mcp
+  component "REST v1\n/api/v1/tools" as Rest
+  component "Ingest\nwallet / email / statement" as Ingest
+  component "Webhook Telegram\n/api/telegram/webhook" as TgHook
+  component "Cron (vercel.json)\n9 jobs + CRON_SECRET" as Cron
+  component "Webhook Mercado Pago\n/api/webhooks/mercado-pago" as MpHook
+  component "Servicios\nlib/services + registry" as Svc
+  component "Bot Telegraf\nlib/telegram/bot.ts" as Bot
+  component "Gemini\n@google/genai" as Gemini
+  component "PAT + bandeja\n+ user-secrets" as PatInbox
+}
+
+package "Supabase" {
+  component "Auth JWT" as Auth
+  database "PostgreSQL + RLS" as Db
+  component "Storage\ncomprobantes" as Stor
+  component "Vault\ntelegram / gemini" as Vault
+}
+
+cloud "Canales de entrada" {
+  component "Navegador / PWA" as Browser
+  component "Cliente MCP o REST" as Cli
+  component "Wallet del dispositivo" as Wallet
+  component "Correo inbound" as Mail
+}
+
+cloud "Proveedores externos" {
+  component "Telegram Bot API" as TgApi
+  component "Google Gemini API" as GemApi
+  component "Mercado Pago API" as MpApi
+  component "CriptoYa / DolarAPI" as Fx
+  component "Yahoo / Stooq /\nCoinGecko" as Quotes
+  component "CAFCI / Data912 / IOL" as ArMkt
+  component "ArgentinaDatos\ninflación / plazo fijo" as ArData
+}
+
+Browser --> Pwa
+Pwa --> Api : cookie / JWT
+Cli --> Mcp : Bearer PAT
+Cli --> Rest : Bearer PAT
+Wallet --> Ingest : PAT + Idempotency-Key
+Mail --> Ingest : INBOUND_EMAIL_WEBHOOK_SECRET
+TgApi --> TgHook : x-telegram-bot-api-secret-token
+MpApi --> MpHook : firma MP
+Cron --> Svc : service role
+Api --> Svc
+Mcp --> PatInbox
+Rest --> PatInbox
+Ingest --> PatInbox
+PatInbox --> Svc
+TgHook --> Bot
+Bot --> Svc
+Bot --> Gemini
+Api --> Gemini : chat / OCR / anomalías
+Gemini --> GemApi
+Svc --> Auth
+Svc --> Db : supabase-js
+Pwa --> Stor
+Svc --> Stor
+Bot --> Vault
+Vault --> Db
+Bot --> TgApi : envío / getFile
+Svc --> Fx : cotización ARS/USD
+Svc --> Quotes : acciones / cripto
+Svc --> ArMkt : FCI / NAV
+Svc --> ArData
+Svc --> MpApi : preapproval
+MpHook --> Svc
+
+note bottom of Cron
+  weekly-summary, monthly-summary, recurring,
+  maturity-alerts, update-prices, net-worth-snapshot,
+  subscription-grace, budget-alerts, rate-limit-purge.
+  Template Method: lib/cron/cron-job.ts.
+end note
+
+@enduml

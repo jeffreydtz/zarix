@@ -19,6 +19,8 @@ Contenido tomado de la tesis v2.45 (fichas y tablas de 10.5) y contrastado con e
 | `CFG-02-Clasificacion`, `CFG-02-Deteccion` | Grafo de flujo de control de `calculateFinancialAnomalies`, en dos vistas | 10.5.11.3, después de las Figuras 46 y 47 |
 | `CFG-02-Tabla-de-caminos.md` | Texto y tablas de CFG 02, con el formato de 10.5.11.3 | 10.5.11.3 |
 | `financial-anomalies.cfg02.test.ts` | Los 16 casos de la tabla | `__tests__/` del repositorio |
+| `ARQ-Componentes-Integraciones` | Componentes Next.js/API y proveedores externos reales (Supabase, Telegram, MCP/REST, Gemini, cron Vercel, Mercado Pago, cotizaciones y mercados) | Anexo E |
+| `ER-CU001-Idempotencia-Auditoria` | Tablas del alta de movimiento con idempotencia (`transaction_requests`, `pending_inbox_items.idempotency_key`) y auditoría (`transaction_deletion_audit`, `integration_audit_log`) | Anexo E |
 
 Cada `.puml` empieza con un comentario que dice de dónde sale cada elemento, qué función del código realiza cada control y qué pruebas del repositorio cubren el escenario.
 

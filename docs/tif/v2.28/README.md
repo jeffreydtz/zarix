@@ -134,7 +134,7 @@ Siguen en `docs/tif/v2.13/`. El raster de la v2.28 coincide con esas fuentes en 
 
 Vistas **solo de anexo digital** (Anexo E) que no están impresas en el cuerpo: no se actualizaron. Siguen, cuando existían, en `v2.13` (p. ej. `ER-CU001-Recurrentes`, `ER-CU001-Presupuestos`, `ER-CU001-Reparto`, `ER-CU002-Integraciones`, `CLASES-Datos-*`, `SEC-CU001-OCR` y el resto de ROB/SEC de detalle). PT13 (bandeja) y PT14 (integraciones) siguen sin generador en el repositorio; no se reconstruyeron porque no son figuras del cuerpo.
 
-La integración PAT/MCP/REST citada por el Anexo E para componentes sigue en `docs/tif/diagrams/fig14_integraciones.puml`.
+La integración PAT/MCP/REST citada por el Anexo E para componentes sigue en `docs/tif/diagrams/fig14_integraciones.puml`. Las 16 vistas del Anexo E que apuntan a `diagramas/2026-12-16/` están en esa carpeta; `ARQ-Componentes-Integraciones.puml` y `ER-CU001-Idempotencia-Auditoria.puml` se derivaron del código y de `supabase/migrations`.
 
 ## 3. Alineación posterior con el código (`c830f85`)
 
