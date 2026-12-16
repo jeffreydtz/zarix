@@ -2,6 +2,8 @@
 
 Las figuras impresas del documento vigente (`ZARIX-Plan-de-Desarrollo-Tecnologico-v2.28`) mandan sobre cualquier fuente anterior, salvo las Figuras 14, 41 y 49, que se alinearon después con el código de `c830f85` (apartado 3). Esta carpeta reúne las fuentes editables (`.dot`, `.mmd` y el generador de prototipos) y los SVG/PNG regenerados desde ellas.
 
+El 16/12/2026 se agregó `diagramas/2026-12-16/` con fuentes PlantUML (y la tabla CFG 02) contrastadas con el código de `c9a8906`. Ver `diagramas/2026-12-16/LEEME.md`.
+
 La numeración de este README sigue la tesis v2.34+: se insertó la Figura 39 (*Diagrama de clases general: servicios, módulos y entidades de dominio por paquete*) y las que en v2.28 eran 39–57 pasaron a 40–58.
 
 `docs/tif/v2.13/diagramas/` y `docs/tif/v2.13/figures/` se conservan como snapshot histórico. No se modificaron: las discrepancias respecto de lo impreso se resolvieron aquí, no in situ.

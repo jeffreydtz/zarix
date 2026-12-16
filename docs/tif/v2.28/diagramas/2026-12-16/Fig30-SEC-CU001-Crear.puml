@@ -1,0 +1,135 @@
+@startuml Fig30-SEC-CU001-Crear
+' ═══════════════════════════════════════════════════════════════════════
+' ZARIX · Figura 30 · Secuencia CU001: alta de movimiento con
+' TransactionsService.create (corregida)
+' Tesis v2.45, sección 10.5.8. Reemplaza a SEC-CU001-Crear.mmd.
+'
+' Cambio respecto de la figura impresa: la rama E01 (datos inválidos),
+' que en el código tiene dos puntos de rechazo.
+'   + La ruta valida el formato antes de llamar al servicio y responde
+'     400 con el motivo (app/api/transactions/route.ts, líneas 60 a 110).
+'   + El servicio valida las reglas; el automensaje "Validar tipo, monto…"
+'     ya estaba impreso y ahora tiene salida (lib/services/transactions.ts,
+'     líneas 284 a 311).
+'   Las dos salidas son fragmentos break: el resto de la secuencia no se
+'   ejecuta y no hay INSERT.
+'
+' Todo lo demás es lo impreso: participantes, mensajes y fragmentos.
+'
+' Dato del código que conviene revisar (commit c9a8906): el servicio lanza
+' Error común para cuotas fuera de 1..36, cuotas en un ingreso y cuentas
+' iguales; errorResponse (lib/api-handler.ts, línea 62) lo devuelve como
+' 500 genérico, no como 400 con el campo. Sólo los dos decimales salen
+' como ApiError 400. Por eso el retorno del segundo break dice "Rechazo"
+' y no un código.
+' ═══════════════════════════════════════════════════════════════════════
+
+' ── Estilo de las Figuras 30 a 38 ──
+skinparam backgroundColor white
+skinparam shadowing false
+skinparam dpi 150
+skinparam defaultFontName Arial
+skinparam defaultFontSize 14
+skinparam defaultFontColor #28253d
+skinparam roundCorner 10
+skinparam style strictuml
+skinparam lifelineStrategy solid
+skinparam sequenceMessageAlign center
+skinparam sequence {
+  ArrowColor #28253d
+  ArrowThickness 1.3
+  LifeLineBorderColor #28253d
+  ParticipantBorderThickness 2
+  ParticipantFontColor #28253d
+  ParticipantFontSize 14
+  ParticipantPadding 8
+  ActorBorderColor #e879f9
+  ActorBackgroundColor white
+  ActorFontColor #28253d
+  ActorBorderThickness 1.6
+  GroupBorderColor #28253d
+  GroupBorderThickness 1
+  GroupBackgroundColor white
+  GroupBodyBackgroundColor transparent
+  GroupHeaderFontStyle plain
+  GroupFontStyle plain
+}
+skinparam participant {
+  BackgroundColor<<p1>> #ffffff
+  BorderColor<<p1>> #2dd4bf
+  BackgroundColor<<p2>> #fff7ed
+  BorderColor<<p2>> #fb923c
+  BackgroundColor<<p3>> #ecfeff
+  BorderColor<<p3>> #22d3ee
+  BackgroundColor<<p4>> #ffffff
+  BorderColor<<p4>> #4ade80
+  BackgroundColor<<p5>> #ffffff
+  BorderColor<<p5>> #a78bfa
+}
+<style>
+sequenceDiagram {
+  group {
+    LineStyle 2
+  }
+  lifeLine {
+    LineColor #28253d
+    LineThickness 1.6
+  }
+}
+</style>
+hide footbox
+hide stereotype
+
+actor "Usuario" as U
+participant "P01 / POST /api/transactions (B)" as B <<p1>>
+participant "TransactionsService (C)" as C <<p2>>
+participant "CotizacionesService (C)" as Q <<p3>>
+participant "Supabase (E)" as D <<p4>>
+participant "update_account_balance" as T <<p5>>
+
+U -> B : Completar movimiento
+
+' ── Agregado: E01 en la frontera ──
+B -> B : Validar clave de solicitud, cuenta,\ntipo, moneda y monto
+break E01: dato inválido en la solicitud
+  B --> U : Rechazo 400 con el motivo;\nvuelve al formulario sin INSERT
+end
+
+B -> C : create(input: CreateTransactionInput)
+C -> C : Validar tipo, monto (2 decimales),\ncuotas 1..36 y cuentas distintas
+
+' ── Agregado: E01 en el servicio ──
+break E01: regla de datos incumplida
+  C --> B : Error sin INSERT
+  B --> U : Rechazo; vuelve al formulario
+end
+
+opt Con requestId
+  C -> D : transaction_requests (misma solicitud)
+  D --> C : Respuesta previa / ninguna
+end
+C -> D : accounts propia y activa
+alt Cuenta inexistente, ajena o archivada
+  C --> B : Error sin INSERT
+else Cuenta válida
+  opt Moneda distinta de la cuenta
+    C -> Q : getExchangeRate(from, to)
+    Q --> C : Tasa ejecutable / FxUnavailableError
+  end
+  alt Cuotas mayores a 1
+    C -> D : rpc create_installment_transactions
+  else Movimiento único
+    C -> D : rpc create_transaction_once\no INSERT en transactions
+  end
+  D -> T : AFTER INSERT
+  T -> D : Aplicar el efecto en el saldo
+  alt Commit
+    D --> C : Transaction
+    C --> B : Transaction
+    B --> U : Movimiento y saldo
+  else Error de SQL
+    D --> C : Rollback completo
+    C --> B : Error
+  end
+end
+@enduml

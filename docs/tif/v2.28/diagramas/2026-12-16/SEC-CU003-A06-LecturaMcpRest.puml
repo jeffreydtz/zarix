@@ -1,0 +1,180 @@
+@startuml SEC-CU003-A06-LecturaMcpRest
+' ═══════════════════════════════════════════════════════════════════════
+' ZARIX · SEC-CU003-A06: lectura por MCP o REST v1 (figura nueva)
+' Tesis v2.45: ficha de CU-003 A06 (10.5.3), RF19 y RF10, 10.5.6 y 10.5.8.
+' Robustez de origen: ROB-CU003-A06-LecturaMcpRest.
+' Código de referencia: github.com/jeffreydtz/zarix, commit c9a8906.
+'
+' Participantes y robustez
+'   /api/v1/tools · /api/mcp (B)    frontera MCP / REST v1
+'   personal-access-tokens (C)      control ValidarAcceso
+'   registry/execute (C)            control EjecutarHerramienta
+'   AccountsService (C)             control ConsultarFinanzas
+'   CotizacionesService (C)         control ConvertirMoneda
+'   TokenAcceso (E), Cuenta (E)     entidades. SaldoMoneda viaja en la fila de
+'                                   la cuenta (saldo por moneda) y Cotización es
+'                                   el valor que devuelve CotizacionesService.
+'
+' Dónde está cada mensaje
+'   app/api/v1/tools/route.ts             GET: catálogo visible para el token
+'   app/api/v1/tools/[name]/route.ts      POST: invocar una herramienta
+'   lib/integrations/invoke-registry.ts   toolsVisibleToScopes, invokeRegistryForPat
+'   lib/ai/registry/execute.ts            executeRegistryTool: get_net_worth,
+'                                         get_accounts y get_quotes
+'   lib/services/accounts.ts              getTotalBalanceWithInvestments, list,
+'                                         aggregateAccountTotals
+'   lib/services/cotizaciones.ts          getDolarQuotes, getAllQuotes
+'
+' Dato del código: en aggregateAccountTotals el total es el líquido
+' (totalUSD = liquidUSD) y las inversiones van aparte, igual que en el
+' Dashboard (RN08, Fig. 32).
+'
+' Pruebas que ya existen en el repositorio para este escenario
+'   __tests__/mcp-rest-v1.test.ts      A06.1 y A06.2: catálogo según permisos;
+'                                      A06.5: cada herramienta corre como el
+'                                      titular del token y nunca como otro
+'   __tests__/pat-user-scope.test.ts   A06.5: consultas filtradas por user_id
+' ═══════════════════════════════════════════════════════════════════════
+
+' ── Estilo de las Figuras 30 a 38 ──
+skinparam backgroundColor white
+skinparam shadowing false
+skinparam dpi 150
+skinparam defaultFontName Arial
+skinparam defaultFontSize 14
+skinparam defaultFontColor #28253d
+skinparam roundCorner 10
+skinparam style strictuml
+skinparam lifelineStrategy solid
+skinparam sequenceMessageAlign center
+skinparam TitleFontSize 16
+skinparam TitleFontStyle plain
+skinparam sequence {
+  ArrowColor #28253d
+  ArrowThickness 1.3
+  LifeLineBorderColor #28253d
+  ParticipantBorderThickness 2
+  ParticipantFontColor #28253d
+  ParticipantFontSize 14
+  ParticipantPadding 8
+  ActorBorderColor #e879f9
+  ActorBackgroundColor white
+  ActorFontColor #28253d
+  ActorBorderThickness 1.6
+  GroupBorderColor #28253d
+  GroupBorderThickness 1
+  GroupBackgroundColor white
+  GroupBodyBackgroundColor transparent
+  GroupHeaderFontStyle plain
+  GroupFontStyle plain
+  ReferenceBorderColor #28253d
+  ReferenceBorderThickness 1
+  ReferenceBackgroundColor #f8fafc
+  ReferenceHeaderBackgroundColor white
+  ReferenceFontSize 13
+}
+skinparam participant {
+  BackgroundColor<<p1>> #ffffff
+  BorderColor<<p1>> #2dd4bf
+  BackgroundColor<<p2>> #fff7ed
+  BorderColor<<p2>> #fb923c
+  BackgroundColor<<p3>> #ecfeff
+  BorderColor<<p3>> #22d3ee
+  BackgroundColor<<p4>> #ffffff
+  BorderColor<<p4>> #4ade80
+  BackgroundColor<<p5>> #ffffff
+  BorderColor<<p5>> #a78bfa
+  BackgroundColor<<p6>> #fdf2f8
+  BorderColor<<p6>> #f472b6
+  BackgroundColor<<p7>> #eff6ff
+  BorderColor<<p7>> #60a5fa
+}
+skinparam note {
+  BackgroundColor #f8fafc
+  BorderColor #cbd5e1
+  FontColor #28253d
+  FontSize 13
+}
+<style>
+sequenceDiagram {
+  group {
+    LineStyle 2
+  }
+  lifeLine {
+    LineColor #28253d
+    LineThickness 1.6
+  }
+}
+</style>
+hide footbox
+hide stereotype
+
+title SEC-CU003-A06: lectura por MCP o REST v1
+
+actor "Cliente MCP o REST" as K
+participant "/api/v1/tools · /api/mcp (B)" as API <<p1>>
+participant "personal-access-tokens (C)" as PAT <<p2>>
+participant "TokenAcceso (E)" as TK <<p3>>
+participant "registry/execute (C)" as RG <<p4>>
+participant "AccountsService (C)" as AS <<p5>>
+participant "Cuenta (E)" as CU <<p6>>
+participant "CotizacionesService (C)" as CS <<p7>>
+
+note left of K
+  <b>A06.1</b> El cliente
+  autentica un PAT
+  con read.
+end note
+K -> API : GET /api/v1/tools\nAuthorization: Bearer zrxp_…
+API -> PAT : authenticatePersonalAccessToken(req, undefined, { source: 'api' })
+PAT -> TK : SELECT personal_access_tokens\npor token_hash (SHA-256)
+TK --> PAT : permisos, vencimiento\ny revocación
+break Token inexistente, revocado o vencido
+  PAT --> API : ApiError 401
+  API --> K : 401 sin datos
+end
+PAT --> API : { userId, tokenId, scopes }
+API -> API : toolsVisibleToScopes(scopes)
+API --> K : { tools }: sólo las que\npermite el token
+
+note left of K
+  <b>A06.2</b> Obtiene datos
+  autorizados (paso 2) con
+  el catálogo get_net_worth,
+  get_accounts, get_quotes
+  y equivalentes.
+end note
+K -> API : POST /api/v1/tools/get_net_worth
+API -> PAT : authenticatePersonalAccessToken(req, 'read', { source: 'api' })
+PAT --> API : { userId, tokenId, scopes }\n(401 como arriba · 403 sin permiso read)
+API -> API : readLimitedJsonBody(req) e invokeRegistryForPat({ userId,\nscopes, name, args, source, requestId }): permisos de la\nherramienta y alcance del titular
+API -> RG : executeRegistryTool('get_net_worth', args, { userId, financialContext,\nsource, allowedScopes, requestId, canConfirmRemote })
+RG -> AS : getTotalBalanceWithInvestments(userId)
+
+note left of K
+  <b>A06.5</b> Un token de
+  otro usuario no cruza
+  filas.
+end note
+AS -> CU : list(userId): SELECT accounts\nWHERE user_id = userId AND is_active
+CU --> AS : cuentas del titular con\nsu saldo por moneda
+AS -> CS : getDolarQuotes({ require: ['blue'] })
+CS --> AS : blue con fuente,\nfecha y estado
+
+note left of K
+  <b>A06.3</b> Calcula (paso 4)
+  y devuelve cifras
+  verificables.
+end note
+AS -> AS : aggregateAccountTotals(accounts):\ntotal = líquido; inversiones aparte
+AS --> RG : líquido, inversiones y total en ARS y USD;\nfxUnavailable, fxStale y fxAsOf
+RG --> API : { response }
+API --> K : 200 cifras con fecha y\nestado de la tasa
+
+note over API, CS #fff5ad
+  <b>A06.2</b> get_accounts usa AccountsService.list(userId) y get_quotes usa CotizacionesService.getAllQuotes().
+  <b>A06.4</b> No ejecuta movimientos: una herramienta de lectura no llega a pending-inbox ni a TransactionsService (las de escritura están en SEC-CU001-A13).
+  <b>E01 / E03</b> Con tasa vencida la respuesta lleva fxStale y fxAsOf; sin tasa lleva fxUnavailable y los totales en null, sin cifras inventadas.
+  <b>/api/mcp</b> registra sólo las herramientas visibles para el token y llama a invokeRegistryForPat(source: 'mcp').
+end note
+@enduml

@@ -1,0 +1,204 @@
+@startuml SEC-CU004-A05-ImportarPortafolio
+' ═══════════════════════════════════════════════════════════════════════
+' ZARIX · SEC-CU004-A05: importar IOL, ON y FCI (figura nueva)
+' Tesis v2.45: ficha de CU-004 A05 (10.5.3), RF05, RN09, 10.5.6 y 10.5.8.
+' Robustez de origen: ROB-CU004-A05-ImportarPortafolio.
+' Código de referencia: github.com/jeffreydtz/zarix, commit c9a8906.
+'
+' Participantes y robustez
+'   P09 / rutas de inversiones (B)    frontera P09 Portafolio
+'   AccountsService (C)               lee Cuenta para GestionarPortafolio
+'   InvestmentsService (C)            control GestionarPortafolio
+'   CotizacionesService (C)           control ConvertirMoneda
+'   Adaptador Precios / CAFCI (B)     frontera Adaptador Precios
+'   Posición (E)                      entidad; tabla investments (la fila lleva
+'                                     ticker, tipo y moneda: el Activo de Fig. 26)
+'   ValidarAcceso es supabase.auth.getUser() más requirePremium en la
+'   importación, y requireUser() en la consulta del portafolio.
+'
+' Dónde está cada mensaje
+'   components/investments/BrokerImportPanel.tsx   panel de importación en P09
+'   app/api/import/investments/route.ts            POST: validar, leer el archivo y crear
+'   lib/broker-import/iol-portfolio.ts             parseIolPortfolioTable,
+'                                                  iolHoldingToCreateInput (no está en
+'                                                  Fig. 39 a 45: se dibuja como mensaje
+'                                                  propio de la entrada)
+'   lib/services/investments.ts                    create, getPortfolioSummary
+'   lib/market-data/quote-refresh.ts               refreshQuotesForInvestments (lo llama
+'                                                  InvestmentsService; tampoco está en
+'                                                  las figuras de clases)
+'   lib/market-data/cafci-client.ts                fetchFciQuote
+'   app/api/investments/portfolio/route.ts         GET ?live=1 después de importar
+'
+' Diferencias entre la tesis y el código
+'   1. La importación exige plan Premium (requirePremium, agregado después
+'      de dbd77ac). La ficha de A05 no lo dice.
+'   2. "MEP ejecutable" vale para guardar el precio. En pantalla el refresco
+'      acepta un MEP vencido para estimar (allowStaleFx) y no lo guarda;
+'      el cron de precios sí exige MEP ejecutable.
+'
+' Pruebas que ya existen en el repositorio para este escenario
+'   __tests__/iol-import-route.test.ts        A05.2 y A05.4: formato de números,
+'                                             conflicto sin sobrescribir, reintento
+'   __tests__/fci-ars-usd-mep-paths.test.ts   A05.3 y A05.4: FCI en pesos con libro
+'                                             en USD, con y sin MEP
+'   __tests__/stale-mep-persistence.test.ts   A05.3: un precio convertido con MEP
+'                                             vencido no se guarda
+' ═══════════════════════════════════════════════════════════════════════
+
+' ── Estilo de las Figuras 30 a 38 ──
+skinparam backgroundColor white
+skinparam shadowing false
+skinparam dpi 150
+skinparam defaultFontName Arial
+skinparam defaultFontSize 14
+skinparam defaultFontColor #28253d
+skinparam roundCorner 10
+skinparam style strictuml
+skinparam lifelineStrategy solid
+skinparam sequenceMessageAlign center
+skinparam TitleFontSize 16
+skinparam TitleFontStyle plain
+skinparam sequence {
+  ArrowColor #28253d
+  ArrowThickness 1.3
+  LifeLineBorderColor #28253d
+  ParticipantBorderThickness 2
+  ParticipantFontColor #28253d
+  ParticipantFontSize 14
+  ParticipantPadding 8
+  ActorBorderColor #e879f9
+  ActorBackgroundColor white
+  ActorFontColor #28253d
+  ActorBorderThickness 1.6
+  GroupBorderColor #28253d
+  GroupBorderThickness 1
+  GroupBackgroundColor white
+  GroupBodyBackgroundColor transparent
+  GroupHeaderFontStyle plain
+  GroupFontStyle plain
+  ReferenceBorderColor #28253d
+  ReferenceBorderThickness 1
+  ReferenceBackgroundColor #f8fafc
+  ReferenceHeaderBackgroundColor white
+  ReferenceFontSize 13
+}
+skinparam participant {
+  BackgroundColor<<p1>> #ffffff
+  BorderColor<<p1>> #2dd4bf
+  BackgroundColor<<p2>> #fff7ed
+  BorderColor<<p2>> #fb923c
+  BackgroundColor<<p3>> #ecfeff
+  BorderColor<<p3>> #22d3ee
+  BackgroundColor<<p4>> #ffffff
+  BorderColor<<p4>> #4ade80
+  BackgroundColor<<p5>> #ffffff
+  BorderColor<<p5>> #a78bfa
+  BackgroundColor<<p6>> #fdf2f8
+  BorderColor<<p6>> #f472b6
+  BackgroundColor<<p7>> #eff6ff
+  BorderColor<<p7>> #60a5fa
+}
+skinparam note {
+  BackgroundColor #f8fafc
+  BorderColor #cbd5e1
+  FontColor #28253d
+  FontSize 13
+}
+<style>
+sequenceDiagram {
+  group {
+    LineStyle 2
+  }
+  lifeLine {
+    LineColor #28253d
+    LineThickness 1.6
+  }
+}
+</style>
+hide footbox
+hide stereotype
+
+title SEC-CU004-A05: importar IOL, ON y FCI
+
+actor "Usuario" as U
+participant "P09 / rutas de inversiones (B)" as B <<p1>>
+participant "AccountsService (C)" as AS <<p2>>
+participant "InvestmentsService (C)" as IS <<p3>>
+participant "Posición (E)" as PO <<p4>>
+participant "CotizacionesService (C)" as CS <<p5>>
+participant "Adaptador Precios / CAFCI (B)" as PX <<p6>>
+actor "Proveedores de\ncotizaciones" as X
+
+note left of U
+  <b>A05.1</b> En el paso 1 elige
+  importar el portafolio o
+  registrar una ON o un FCI.
+  <b>A05.2</b> Selecciona el
+  archivo IOL o el tipo on/fci.
+end note
+U -> B : Importar portafolio: archivo IOL\ny cuenta de broker destino
+B -> B : supabase.auth.getUser();\nrequirePremium(userId)
+break Sin sesión (401) · plan sin importación (403) · E01: sin archivo, más de 4 MB o sin cuenta (400)
+  B --> U : 401 / 403 / 400 con el motivo
+end
+B -> AS : listInvestmentAccounts(userId)
+AS --> B : cuentas de inversión\npropias y activas
+break E03: la cuenta destino no es del usuario
+  B --> U : 404 «Cuenta de inversión no encontrada»
+end
+
+note left of U
+  <b>A05.3</b> El sistema valida
+  la moneda de mercado y,
+  en un FCI en pesos con
+  libro en USD, el MEP
+  ejecutable.
+end note
+B -> B : parseIolPortfolioTable(headers, rows, { numberFormat }):\nticker, cantidad, precio, tipo y moneda de mercado;\naparta las filas que no reconoce
+break Números ambiguos: falta confirmar el formato
+  B --> U : status needs-format-confirmation\ny ambiguousColumns; sin posiciones
+end
+loop Por cada fila reconocida
+  B -> IS : create({ requestId, userId,\n…iolHoldingToCreateInput(holding, accountId) })
+  IS -> PO : rpc create_investment_once(p_user_id,\np_request_id, p_request_hash, p_investment)
+  alt Lote creado o reintento idéntico
+    PO --> IS : Investment
+    IS --> B : Investment
+  else La misma fila con otro precio o cantidad
+    PO --> IS : conflicto
+    IS --> B : ApiError 409
+  end
+end
+
+note left of U
+  <b>A05.4</b> Termina con las
+  posiciones, o con la
+  omisión explícita si la
+  cuotaparte no es usable.
+end note
+B --> U : { imported, skipped, conflicts, failed }\ncon el motivo de cada fila
+B -> B : onImported(): GET /api/investments/portfolio?live=1;\nrequireUser()
+B -> IS : getPortfolioSummary(userId, { forceRefreshQuotes: true, … })
+IS -> PO : SELECT investments del usuario
+PO --> IS : posiciones
+IS -> CS : getDolarQuotes({ require: ['mep'], executable })
+CS --> IS : MEP con su vigencia / sin MEP
+IS -> PX : fetchFciQuote(ticker)
+PX -> X : Ficha del fondo
+X --> PX : cuotaparte, moneda\ny fecha / error
+PX --> IS : cuotaparte / sin dato
+alt A05.3: cuotaparte usable y, si hay que convertir, MEP ejecutable
+  IS -> PO : UPDATE investments SET current_price,\ncurrent_price_updated_at, market_currency
+else A05.4: sin MEP, moneda sin resolver o valor fuera de rango
+  IS -> IS : omite el precio y registra el motivo\n(mep, fci_implausible, …)
+end
+IS --> B : PortfolioSummary
+B --> U : Posiciones con precio y fecha;\nlas omitidas conservan el último valor
+
+note over B, PX #fff5ad
+  <b>A05.1</b> Registrar una ON o un FCI a mano usa el mismo create(): es la Fig. 33 (compra con create_investment_once) con type on o fci.
+  <b>A05.5</b> create_investment_once sólo inserta el lote: no escribe en accounts ni en transactions, y el líquido del Dashboard no suma posiciones (Fig. 32).
+  Con MEP vencido la pantalla muestra la estimación y no la guarda.
+end note
+@enduml

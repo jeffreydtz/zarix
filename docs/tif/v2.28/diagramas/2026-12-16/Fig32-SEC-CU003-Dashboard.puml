@@ -1,0 +1,123 @@
+@startuml Fig32-SEC-CU003-Dashboard
+' ═══════════════════════════════════════════════════════════════════════
+' ZARIX · Figura 32 · Secuencia CU003: armado del Dashboard (corregida)
+' Tesis v2.45, sección 10.5.8. Reemplaza a SEC-CU003-Dashboard.mmd.
+'
+' Cambios respecto de la figura impresa:
+'   + Mensaje composeLiquidNetWorth({ balances, portfolio, blueRate }) y su
+'     retorno NetWorthNow. Es el paso 4 del curso básico de CU-003 (RN08:
+'     el total es el líquido y las posiciones van aparte), que la ficha de
+'     RF03 y el Anexo D.3 atribuyen a esta función
+'     (app/(authenticated)/dashboard/page.tsx, línea 127;
+'      lib/services/liquid-net-worth.ts, línea 47).
+'   + Línea de vida liquid-net-worth (C): es el módulo de la Fig. 39.
+'     Va al final para no mover los cinco participantes impresos.
+'   ~ Retorno de aggregateAccountTotals: decía "…y patrimonio líquido";
+'     ahora nombra el tipo que devuelve (AccountAggregates). El total que
+'     se muestra sale del mensaje siguiente.
+'
+' Todo lo demás es lo impreso, incluida la nota final.
+' ═══════════════════════════════════════════════════════════════════════
+
+' ── Estilo de las Figuras 30 a 38 ──
+skinparam backgroundColor white
+skinparam shadowing false
+skinparam dpi 150
+skinparam defaultFontName Arial
+skinparam defaultFontSize 14
+skinparam defaultFontColor #28253d
+skinparam roundCorner 10
+skinparam style strictuml
+skinparam lifelineStrategy solid
+skinparam sequenceMessageAlign center
+skinparam sequence {
+  ArrowColor #28253d
+  ArrowThickness 1.3
+  LifeLineBorderColor #28253d
+  ParticipantBorderThickness 2
+  ParticipantFontColor #28253d
+  ParticipantFontSize 14
+  ParticipantPadding 8
+  ActorBorderColor #e879f9
+  ActorBackgroundColor white
+  ActorFontColor #28253d
+  ActorBorderThickness 1.6
+  GroupBorderColor #28253d
+  GroupBorderThickness 1
+  GroupBackgroundColor white
+  GroupBodyBackgroundColor transparent
+  GroupHeaderFontStyle plain
+  GroupFontStyle plain
+}
+skinparam participant {
+  BackgroundColor<<p1>> #ffffff
+  BorderColor<<p1>> #2dd4bf
+  BackgroundColor<<p2>> #fff7ed
+  BorderColor<<p2>> #fb923c
+  BackgroundColor<<p3>> #ecfeff
+  BorderColor<<p3>> #22d3ee
+  BackgroundColor<<p4>> #ffffff
+  BorderColor<<p4>> #4ade80
+  BackgroundColor<<p5>> #ffffff
+  BorderColor<<p5>> #a78bfa
+  BackgroundColor<<p6>> #fdf2f8
+  BorderColor<<p6>> #f472b6
+}
+skinparam note {
+  BackgroundColor #fff5ad
+  BorderColor #facc15
+  FontColor #28253d
+  TextAlignment center
+}
+<style>
+sequenceDiagram {
+  group {
+    LineStyle 2
+  }
+  lifeLine {
+    LineColor #28253d
+    LineThickness 1.6
+  }
+}
+</style>
+hide footbox
+hide stereotype
+
+actor "Usuario" as U
+participant "P07 dashboard/page.tsx (B)" as B <<p1>>
+participant "CotizacionesService (C)" as Q <<p2>>
+participant "AccountsService (C)" as A <<p3>>
+participant "InvestmentsService (C)" as I <<p4>>
+participant "Otros servicios (C)" as S <<p5>>
+participant "liquid-net-worth (C)" as L <<p6>>
+
+U -> B : Abrir Dashboard
+B -> Q : getDolarQuotes({ preferCache: true, require: blue })\ncon espera máxima de 1,5 s
+Q --> B : Caché de cotizaciones precalentada
+par Promise.all
+  B -> A : list(userId, { allowPartialValuation: true })
+  A --> B : AccountWithBalance[]
+else
+  B -> I : getPortfolioSummary(userId,\n{ skipQuoteRefresh, skipDailySnapshot })
+  I --> B : PortfolioSummaryPayload
+else
+  B -> Q : getAllQuotes()
+  Q --> B : Cotizaciones con fuente y fecha
+else
+  B -> S : transactionsService.list, getCardStatements,\ngetNetWorthHistory, getMonthFlow,\ngetRealReturnsReport, getTopBudgets
+  S --> B : Resultados o sección no disponible
+end
+B -> A : aggregateAccountTotals(accounts)
+A --> B : AccountAggregates: disponible, deuda\nde tarjeta, inversiones y líquido
+
+' ── Agregado: paso 4 del curso básico (RN08) ──
+B -> L : composeLiquidNetWorth({ balances, portfolio, blueRate })
+L --> B : NetWorthNow: total = líquido;\nposiciones aparte
+
+B --> U : Paneles con totales, fuentes y fechas
+note over B, S
+Una sección secundaria que falla se muestra
+como no disponible sin ocultar el resto. La carga no escribe
+el registro diario del portafolio: lo hace NetWorthSnapshotJob
+end note
+@enduml

@@ -1,0 +1,199 @@
+@startuml SEC-CU002-A09-Vault
+' ═══════════════════════════════════════════════════════════════════════
+' ZARIX · SEC-CU002-A09: Vault de secretos (figura nueva)
+' Tesis v2.45: ficha de CU-002 A09 (10.5.3), RNF03 y ADR10, 10.5.6 y 10.5.8.
+' Robustez de origen: ROB-CU002-A09-Vault.
+' Código de referencia: github.com/jeffreydtz/zarix, commit c9a8906.
+'
+' Participantes y robustez
+'   P14 / POST /api/user/integrations (B)   frontera P14 Integraciones y tokens
+'   P03 / webhook del bot propio (B)        frontera P03 Conversación Telegram
+'   user-secrets (C)                        controles GuardarSecreto (setUserSecret)
+'                                           y LeerSecreto (getUserTelegramBotToken)
+'   Usuario (E)                             entidad; fila de users, sus columnas
+'                                           *_enc y los RPC de Supabase Vault
+'   ValidarAcceso es supabase.auth.getUser() en la ruta de guardado y la
+'   comparación del secreto del webhook en la de lectura.
+'
+' Dónde está cada mensaje
+'   app/api/user/integrations/route.ts              POST: guardar o retirar
+'   lib/secrets/user-secrets.ts                     setUserSecret, getUserSecret,
+'                                                   encryptSecret, decryptSecret
+'                                                   (el módulo figura en la tabla de
+'                                                   10.5.9; no está en Fig. 39 a 45)
+'   app/api/telegram/webhook/u/[secret]/route.ts    POST del bot propio
+'   lib/telegram/webhook-auth.ts                    verifyConfiguredSecret
+'
+' Diferencias entre la tesis y el código
+'   1. El formulario está en components/settings/SettingsForm.tsx (pantalla
+'      Configuración, P06) y no en IntegrationsPanel (P14). La ficha dice
+'      "En Integraciones" y la fila de P14 lista A09, así que quedó dibujado
+'      P14. Para reflejar el código: rótulo "P06 Configuración y acceso" acá
+'      y en ROB-CU002-A09-Vault, y la entrada de A09 en la ficha.
+'   2. A09.3 falla cerrado, pero el usuario recibe un 500 genérico:
+'      setUserSecret lanza Error y no ApiError, así que errorResponse no
+'      muestra el motivo.
+'
+' Pruebas que ya existen en el repositorio para este escenario
+'   __tests__/user-secrets-fail-closed.test.ts   A09.2, A09.3 y el sobre antiguo de A09.4
+'   __tests__/channel-secrets-routes.test.ts     A09.4: el webhook usa el bot del dueño
+'                                                con la columna en claro anulada
+' ═══════════════════════════════════════════════════════════════════════
+
+' ── Estilo de las Figuras 30 a 38 ──
+skinparam backgroundColor white
+skinparam shadowing false
+skinparam dpi 150
+skinparam defaultFontName Arial
+skinparam defaultFontSize 14
+skinparam defaultFontColor #28253d
+skinparam roundCorner 10
+skinparam style strictuml
+skinparam lifelineStrategy solid
+skinparam sequenceMessageAlign center
+skinparam TitleFontSize 16
+skinparam TitleFontStyle plain
+skinparam sequence {
+  ArrowColor #28253d
+  ArrowThickness 1.3
+  LifeLineBorderColor #28253d
+  ParticipantBorderThickness 2
+  ParticipantFontColor #28253d
+  ParticipantFontSize 14
+  ParticipantPadding 8
+  ActorBorderColor #e879f9
+  ActorBackgroundColor white
+  ActorFontColor #28253d
+  ActorBorderThickness 1.6
+  GroupBorderColor #28253d
+  GroupBorderThickness 1
+  GroupBackgroundColor white
+  GroupBodyBackgroundColor transparent
+  GroupHeaderFontStyle plain
+  GroupFontStyle plain
+  ReferenceBorderColor #28253d
+  ReferenceBorderThickness 1
+  ReferenceBackgroundColor #f8fafc
+  ReferenceHeaderBackgroundColor white
+  ReferenceFontSize 13
+}
+skinparam participant {
+  BackgroundColor<<p1>> #ffffff
+  BorderColor<<p1>> #2dd4bf
+  BackgroundColor<<p2>> #fff7ed
+  BorderColor<<p2>> #fb923c
+  BackgroundColor<<p3>> #ecfeff
+  BorderColor<<p3>> #22d3ee
+  BackgroundColor<<p4>> #ffffff
+  BorderColor<<p4>> #4ade80
+  BackgroundColor<<p5>> #ffffff
+  BorderColor<<p5>> #a78bfa
+  BackgroundColor<<p6>> #fdf2f8
+  BorderColor<<p6>> #f472b6
+  BackgroundColor<<p7>> #eff6ff
+  BorderColor<<p7>> #60a5fa
+}
+skinparam note {
+  BackgroundColor #f8fafc
+  BorderColor #cbd5e1
+  FontColor #28253d
+  FontSize 13
+}
+<style>
+sequenceDiagram {
+  group {
+    LineStyle 2
+  }
+  lifeLine {
+    LineColor #28253d
+    LineThickness 1.6
+  }
+}
+</style>
+hide footbox
+hide stereotype
+
+title SEC-CU002-A09: Vault de secretos
+
+actor "Usuario" as U
+participant "P06 / POST /api/user/integrations (B)" as B <<p1>>
+participant "user-secrets (C)" as US <<p2>>
+participant "Usuario (E)" as UE <<p3>>
+participant "P03 / webhook del bot propio (B)" as WH <<p4>>
+actor "Telegram" as T
+
+note left of U
+  <b>A09.1</b> En Configuración
+  guarda o retira el token
+  del bot o la clave Gemini.
+end note
+U -> B : Guardar o retirar el token del bot\no la clave Gemini
+B -> B : assertSameOrigin(req);\nsupabase.auth.getUser()
+break Sin sesión válida (401) · E01: bot propio sin token (400)
+  B --> U : 401 / 400 con el motivo, sin cambios
+end
+B -> US : setUserSecret(userId, 'telegram_bot_token' |\n'gemini_api_key', valor | null)
+
+note left of U
+  <b>A09.2</b> El sistema escribe
+  en Vault (o en el sobre
+  local de prueba) y anula
+  la columna en claro.
+end note
+US -> UE : rpc zarix_vault_store(p_user_id, p_kind, p_plain)
+alt Vault disponible
+  UE --> US : referencia vault:v1:…\n(vacía si se retira)
+else Vault no disponible
+  UE --> US : error
+  note left of U
+    <b>A09.3</b> Sin Vault ni
+    clave maestra de prueba
+    falla cerrado.
+  end note
+  break A09.3: hay un valor para guardar y falta ZARIX_SECRETS_MASTER_KEY
+    US --> B : Error(SECRETS_UNAVAILABLE_MESSAGE)
+    B --> U : 500 sin detalle; no se guarda nada
+  end
+  US -> US : encryptSecret(valor): sobre aesgcm:v1:\n(sólo local o pruebas)
+end
+US -> UE : UPDATE users SET <columna>_enc = referencia,\n<columna> = NULL WHERE id = userId
+UE --> US : ok
+US --> B : void
+B --> U : { ok, webhookUrl, webhookSecretToken }
+
+note left of U
+  <b>A09.4</b> El webhook lee el
+  secreto usable; un valor
+  envelope antiguo no se
+  descifra.
+end note
+T -> WH : POST /api/telegram/webhook/u/[secret]\nx-telegram-bot-api-secret-token
+WH -> WH : verifyConfiguredSecret(encabezado,\nderiveCustomWebhookHeaderSecret(secret))
+break Secreto de la URL corto o encabezado inválido
+  WH --> T : 401 Unauthorized
+end
+WH -> UE : SELECT users WHERE\ntelegram_webhook_secret = secret
+UE --> WH : id, telegram_chat_id
+WH -> US : getUserTelegramBotToken(userId)
+US -> UE : SELECT telegram_bot_token_enc
+UE --> US : valor guardado
+alt Referencia vault:v1:
+  US -> UE : rpc zarix_vault_read(p_user_id, p_kind)
+  UE --> US : secreto
+else Sobre aesgcm:v1: con clave maestra (local o pruebas)
+  US -> US : decryptSecret(valor)
+else A09.4: envelope:v0:, pgp:v1: o vacío
+  US -> US : no se descifra: null
+end
+US --> WH : token del bot / null
+break A09.4: sin secreto usable o sin dueño para ese webhook
+  WH --> T : 401 Unauthorized;\nel mensaje no se procesa
+end
+WH -> WH : enqueueTelegramWork(handleCustomTelegramUpdate(\nupdate, botToken, { userId, chatId }))
+WH --> T : 200 { ok: true }
+
+note over B, WH #fff5ad
+  El bot propio actúa siempre como el dueño que resuelve el secreto del webhook, no por el chat del mensaje.
+  La clave Gemini se lee igual, con getUserGeminiApiKey(userId). Guardar o retirar queda en integration_audit_log (secrets.update).
+end note
+@enduml

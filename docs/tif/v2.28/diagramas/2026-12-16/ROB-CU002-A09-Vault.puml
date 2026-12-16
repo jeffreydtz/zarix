@@ -1,0 +1,115 @@
+@startuml ROB-CU002-A09-Vault
+' ═══════════════════════════════════════════════════════════════════════
+' ZARIX · ROB-CU002: A09: Vault de secretos (figura nueva)
+' Tesis v2.45: ficha de CU-002 A09 (10.5.3), RNF03 y ADR10, P14 (10.5.1),
+' 10.5.6 y 10.5.7. Ningún RF nombra A09 en su columna de casos de uso:
+' ADR10 lo ata a RF16, cuya fila dice CU-002 A05.
+' Código de referencia: github.com/jeffreydtz/zarix, commit c9a8906.
+'
+' De dónde sale cada elemento
+'   Actores     Usuario y Telegram (Fig. 8).
+'   Fronteras   P14 Integraciones y tokens y P03 Conversación Telegram
+'               (matriz de prototipos, 10.5.1). P03 es la entrada por la
+'               que llega el webhook del bot propio.
+'   Controles   ValidarAcceso (tabla de 10.5.7). GuardarSecreto y
+'               LeerSecreto reemplazan al control que la tabla llama
+'               «Vault»: es un sustantivo, y acá hay dos acciones.
+'   Entidad     Usuario (Fig. 9): la fila guarda la referencia al secreto
+'               (columnas *_enc, 10.5.5); el secreto está en Supabase Vault.
+'               El dominio no tiene un concepto «Secreto» y no lo agregué;
+'               G.3 ya anota en VínculoTelegram (Fig. 12) que el token del
+'               bot se guarda en Vault.
+'
+' Controles y código (para el Anexo G.4)
+'   ValidarAcceso   supabase.auth.getUser() en app/api/user/integrations/route.ts
+'                   y secreto del webhook (lib/telegram/webhook-auth.ts)
+'   GuardarSecreto  setUserSecret, con el RPC zarix_vault_store
+'   LeerSecreto     getUserTelegramBotToken / getUserSecret, con el RPC
+'                   zarix_vault_read (los dos en lib/secrets/user-secrets.ts)
+'
+' Diferencia entre la tesis y el código: el formulario del token del bot y
+' de la clave Gemini está en components/settings/SettingsForm.tsx (pantalla
+' Configuración, P06), no en IntegrationsPanel (P14). La ficha dice "En
+' Integraciones" y la fila de P14 lista A09, así que quedó dibujado P14.
+' Si preferís reflejar el código, cambiá el rótulo de la frontera por
+' "P06 Configuración y acceso" acá y en SEC-CU002-A09-Vault, y la entrada
+' de A09 en la ficha; la fila de P06 de la matriz ya cubre A04 a A09.
+' ═══════════════════════════════════════════════════════════════════════
+
+' ── Estilo de las Figuras 23 a 29 ──
+skinparam backgroundColor white
+skinparam shadowing false
+skinparam dpi 180
+skinparam defaultFontName Arial
+skinparam defaultFontSize 20
+skinparam defaultTextAlignment center
+skinparam linetype polyline
+skinparam nodesep 55
+skinparam ranksep 50
+skinparam TitleFontSize 22
+skinparam TitleFontStyle plain
+skinparam ArrowColor #475569
+skinparam ArrowFontSize 18
+skinparam ArrowThickness 1.2
+skinparam rectangle {
+  BorderColor black
+  BorderThickness 1.2
+  FontColor black
+  StereotypeFontColor black
+  StereotypeFontSize 20
+  StereotypeFontStyle plain
+  BackgroundColor<<boundary>> #e0f2fe
+  RoundCorner<<boundary>> 30
+  BackgroundColor<<entity>> #dcfce7
+  RoundCorner<<entity>> 0
+}
+skinparam hexagon {
+  BackgroundColor #fef3c7
+  BorderColor black
+  BorderThickness 1.2
+  FontColor black
+  StereotypeFontColor black
+  StereotypeFontSize 20
+  StereotypeFontStyle plain
+}
+skinparam note {
+  BackgroundColor white
+  BorderColor #94a3b8
+  FontSize 16
+  TextAlignment left
+}
+
+title ROB-CU002: A09: Vault de secretos
+
+label "<color:#243b53>Usuario" as u
+label "<color:#243b53>Telegram" as t
+rectangle "P06 Configuración y acceso" <<boundary>> as b14
+rectangle "P03 Conversación Telegram" <<boundary>> as b3
+hexagon "ValidarAcceso" <<control>> as va
+hexagon "GuardarSecreto" <<control>> as gs
+hexagon "LeerSecreto" <<control>> as ls
+rectangle "Usuario" <<entity>> as eu
+
+' ── Texto del escenario (ficha de 10.5.3; la numeración es de esta figura) ──
+note as TXT
+<b>CU-002 · A09 Vault de secretos</b>
+<b>A09.1</b> En Configuración el usuario guarda o retira
+el token del bot o la clave Gemini.
+<b>A09.2</b> El sistema escribe en Vault (o en el sobre
+local de prueba) y anula la columna en claro.
+<b>A09.3</b> Sin Vault ni clave maestra de prueba
+falla cerrado.
+<b>A09.4</b> El webhook lee el secreto usable; un valor
+envelope antiguo no se descifra.
+end note
+
+u --> b14 : A09.1 guardar o retirar\nel token del bot o\nla clave Gemini
+t --> b3 : mensaje al\nbot propio
+b14 <--> va : sesión\n↔\nusuario o rechazo
+b3 <--> va : secreto del webhook\n↔\ndueño del bot\no rechazo
+va --> eu : identidad
+b14 <--> gs : A09.1 secreto\no retiro\n↔\nA09.2 guardado /\nA09.3 falla cerrada
+gs --> eu : A09.2 referencia al secreto\nen Vault; valor en\nclaro anulado
+b3 <--> ls : A09.4 token\ndel bot\n↔\nsecreto usable\no ninguno
+ls --> eu : A09.4 referencia vigente;\nun sobre antiguo\nno se lee
+@enduml
