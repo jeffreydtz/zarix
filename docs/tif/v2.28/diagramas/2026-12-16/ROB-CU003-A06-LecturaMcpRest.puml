@@ -1,0 +1,112 @@
+@startuml ROB-CU003-A06-LecturaMcpRest
+' ═══════════════════════════════════════════════════════════════════════
+' ZARIX · ROB-CU003: A06: lectura por MCP o REST v1 (figura nueva)
+' Tesis v2.45: ficha de CU-003 A06 (10.5.3), RF19 y RF10, 10.5.6, 10.5.7
+' y 10.5.9. Código de referencia: github.com/jeffreydtz/zarix, commit c9a8906.
+'
+' De dónde sale cada elemento
+'   Actor       Cliente MCP o REST (Fig. 8).
+'   Frontera    MCP / REST v1, la misma de ROB-CU001-A13.
+'   Controles   ValidarAcceso, ConsultarFinanzas y ConvertirMoneda (Fig. 25
+'               y tabla de 10.5.7). EjecutarHerramienta es el «Registro»
+'               de la tabla de 10.5.9, escrito con verbo.
+'   Entidades   Cuenta, SaldoMoneda (Fig. 9) y Cotización (Fig. 11);
+'               TokenAcceso (tabla de 10.5.7; falta en Fig. 9 a 13).
+'
+' Controles y código (para el Anexo G.4)
+'   Frontera             app/api/v1/tools/route.ts (catálogo),
+'                        app/api/v1/tools/[name]/route.ts y app/api/mcp/route.ts
+'   ValidarAcceso        authenticatePersonalAccessToken(req, 'read')
+'   EjecutarHerramienta  executeRegistryTool (lib/ai/registry/execute.ts)
+'   ConsultarFinanzas    get_net_worth: AccountsService.getTotalBalanceWithInvestments
+'                        (con aggregateAccountTotals); get_accounts:
+'                        AccountsService.list; get_quotes:
+'                        CotizacionesService.getAllQuotes
+'   ConvertirMoneda      CotizacionesService.getDolarQuotes, que
+'                        AccountsService.list usa para valuar
+'
+' A06.4 (no ejecuta movimientos) se lee en lo que falta: no hay flecha a
+' Movimiento ni a GestionarBandeja.
+' ═══════════════════════════════════════════════════════════════════════
+
+' ── Estilo de las Figuras 23 a 29 ──
+skinparam backgroundColor white
+skinparam shadowing false
+skinparam dpi 180
+skinparam defaultFontName Arial
+skinparam defaultFontSize 20
+skinparam defaultTextAlignment center
+skinparam linetype polyline
+skinparam nodesep 55
+skinparam ranksep 50
+skinparam TitleFontSize 22
+skinparam TitleFontStyle plain
+skinparam ArrowColor #475569
+skinparam ArrowFontSize 18
+skinparam ArrowThickness 1.2
+skinparam rectangle {
+  BorderColor black
+  BorderThickness 1.2
+  FontColor black
+  StereotypeFontColor black
+  StereotypeFontSize 20
+  StereotypeFontStyle plain
+  BackgroundColor<<boundary>> #e0f2fe
+  RoundCorner<<boundary>> 30
+  BackgroundColor<<entity>> #dcfce7
+  RoundCorner<<entity>> 0
+}
+skinparam hexagon {
+  BackgroundColor #fef3c7
+  BorderColor black
+  BorderThickness 1.2
+  FontColor black
+  StereotypeFontColor black
+  StereotypeFontSize 20
+  StereotypeFontStyle plain
+}
+skinparam note {
+  BackgroundColor white
+  BorderColor #94a3b8
+  FontSize 16
+  TextAlignment left
+}
+
+title ROB-CU003: A06: lectura por MCP o REST v1
+
+label "<color:#243b53>Cliente MCP o REST" as cl
+rectangle "MCP / REST v1" <<boundary>> as br
+hexagon "ValidarAcceso" <<control>> as va
+hexagon "EjecutarHerramienta" <<control>> as eh
+hexagon "ConsultarFinanzas" <<control>> as cf
+hexagon "ConvertirMoneda" <<control>> as cv
+rectangle "TokenAcceso" <<entity>> as et
+rectangle "Cuenta" <<entity>> as ec
+rectangle "SaldoMoneda" <<entity>> as es
+rectangle "Cotización" <<entity>> as ecz
+
+' ── Texto del escenario (ficha de 10.5.3; la numeración es de esta figura) ──
+note as TXT
+<b>CU-003 · A06 Lectura MCP/REST</b>
+<b>A06.1</b> El cliente autentica un PAT con read.
+<b>A06.2</b> El sistema obtiene datos autorizados
+(paso 2) con el catálogo get_net_worth,
+get_accounts, get_quotes y equivalentes.
+<b>A06.3</b> Calcula (paso 4) y devuelve cifras
+verificables.
+<b>A06.4</b> No ejecuta movimientos (por eso no hay
+flecha a Movimiento ni a la bandeja).
+<b>A06.5</b> Un token de otro usuario no cruza filas.
+end note
+
+cl <--> br : A06 herramienta de\nlectura con PAT\n↔\ncifras con fecha y\nestado / rechazo
+br <--> va : A06.1 PAT con read\n↔\ntitular o rechazo
+va --> et : hash, permiso read\ny vigencia
+br <--> eh : A06.2 herramienta\ndel catálogo\n↔\nA06.3 cifras\nverificables
+eh <--> cf : get_net_worth ·\nget_accounts · get_quotes\n↔\ntotales, cuentas\ny cotizaciones
+cf --> ec : A06.5 sólo las\ndel titular
+cf --> es : saldo por\nmoneda
+cf <--> cv : valuar en\nARS y USD\n↔\ntasa con vigencia
+cv --> ecz : tasa por tipo
+cf --> ecz : get_quotes: fuente,\nfecha y estado
+@enduml

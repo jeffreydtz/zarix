@@ -2,6 +2,8 @@
 
 Las figuras impresas del documento vigente (`ZARIX-Plan-de-Desarrollo-Tecnologico-v2.28`) mandan sobre cualquier fuente anterior, salvo las Figuras 14, 41 y 49, que se alinearon después con el código de `c830f85` (apartado 3). Esta carpeta reúne las fuentes editables (`.dot`, `.mmd` y el generador de prototipos) y los SVG/PNG regenerados desde ellas.
 
+El 16/12/2026 se agregó `diagramas/2026-12-16/` con fuentes PlantUML (y la tabla CFG 02) contrastadas con el código de `c9a8906`. Ver `diagramas/2026-12-16/LEEME.md`.
+
 La numeración de este README sigue la tesis v2.34+: se insertó la Figura 39 (*Diagrama de clases general: servicios, módulos y entidades de dominio por paquete*) y las que en v2.28 eran 39–57 pasaron a 40–58.
 
 `docs/tif/v2.13/diagramas/` y `docs/tif/v2.13/figures/` se conservan como snapshot histórico. No se modificaron: las discrepancias respecto de lo impreso se resolvieron aquí, no in situ.
@@ -132,7 +134,7 @@ Siguen en `docs/tif/v2.13/`. El raster de la v2.28 coincide con esas fuentes en 
 
 Vistas **solo de anexo digital** (Anexo E) que no están impresas en el cuerpo: no se actualizaron. Siguen, cuando existían, en `v2.13` (p. ej. `ER-CU001-Recurrentes`, `ER-CU001-Presupuestos`, `ER-CU001-Reparto`, `ER-CU002-Integraciones`, `CLASES-Datos-*`, `SEC-CU001-OCR` y el resto de ROB/SEC de detalle). PT13 (bandeja) y PT14 (integraciones) siguen sin generador en el repositorio; no se reconstruyeron porque no son figuras del cuerpo.
 
-La integración PAT/MCP/REST citada por el Anexo E para componentes sigue en `docs/tif/diagrams/fig14_integraciones.puml`.
+La integración PAT/MCP/REST citada por el Anexo E para componentes sigue en `docs/tif/diagrams/fig14_integraciones.puml`. Las 16 vistas del Anexo E que apuntan a `diagramas/2026-12-16/` están en esa carpeta; `ARQ-Componentes-Integraciones.puml` y `ER-CU001-Idempotencia-Auditoria.puml` se derivaron del código y de `supabase/migrations`.
 
 ## 3. Alineación posterior con el código (`c830f85`)
 

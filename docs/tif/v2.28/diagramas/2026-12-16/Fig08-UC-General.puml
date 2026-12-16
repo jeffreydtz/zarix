@@ -1,0 +1,94 @@
+@startuml Fig08-UC-General
+' ═══════════════════════════════════════════════════════════════════════
+' ZARIX · Figura 8 · Cuatro casos de uso y actores externos (corregida)
+' Tesis v2.45, sección 10.5.2. Reemplaza a UC-General.dot.
+'
+' Cambio respecto de la figura impresa (único):
+'   + Programador externo — CU-003
+'   + Programador externo — CU-004
+'   Las fichas de 10.5.3 lo nombran actor secundario de los dos casos:
+'   en CU-003 dispara el registro diario de patrimonio (Fig. 29) y en
+'   CU-004 la actualización de precios (/api/cron/update-prices).
+'
+' Todo lo demás es lo impreso: diez actores, cuatro casos, las otras
+' diecisiete asociaciones y el título.
+' ═══════════════════════════════════════════════════════════════════════
+left to right direction
+
+' ── Estilo de la figura impresa ──
+skinparam backgroundColor white
+skinparam shadowing false
+skinparam dpi 180
+skinparam defaultFontName Arial
+skinparam defaultFontSize 11
+skinparam defaultTextAlignment center
+skinparam nodesep 30
+skinparam ranksep 65
+skinparam TitleFontSize 16
+skinparam TitleFontStyle plain
+skinparam ArrowColor #64748b
+skinparam ArrowThickness 1
+skinparam usecase {
+  BackgroundColor #e0f2fe
+  BorderColor black
+  BorderThickness 1
+  FontColor black
+}
+skinparam rectangle {
+  BorderColor #94a3b8
+  BackgroundColor white
+  FontSize 12
+  FontStyle plain
+  BorderColor<<actor>> transparent
+  BackgroundColor<<actor>> transparent
+  FontColor<<actor>> #243b53
+  FontSize<<actor>> 11
+  StereotypeFontColor<<actor>> #243b53
+  StereotypeFontSize<<actor>> 11
+  StereotypeFontStyle<<actor>> plain
+}
+
+title ZARIX — exactamente cuatro casos de uso
+
+' ── Actores (rectángulo sin borde con la palabra clave «actor») ──
+rectangle "Proveedor de\ncorreo entrante" <<actor>> as correo
+rectangle "Programador externo" <<actor>> as programador
+rectangle "Invitado con enlace" <<actor>> as invitado
+rectangle "Canal Wallet" <<actor>> as wallet
+rectangle "Gemini" <<actor>> as gemini
+rectangle "Telegram" <<actor>> as telegram
+rectangle "Cliente MCP o REST" <<actor>> as cliente
+rectangle "Proveedores de\ncotizaciones" <<actor>> as proveedores
+rectangle "Usuario" <<actor>> as usuario
+rectangle "Mercado Pago" <<actor>> as mercadopago
+
+rectangle "Límite de ZARIX" as limite {
+  usecase "CU-001\nGestionar movimientos financieros" as cu1
+  usecase "CU-003\nConsultar y analizar situación financiera" as cu3
+  usecase "CU-004\nSeguir portafolio de inversiones" as cu4
+  usecase "CU-002\nAdministrar cuentas y datos personales" as cu2
+}
+
+' ── Asociaciones impresas ──
+correo -- cu1
+programador -- cu1
+invitado -- cu1
+wallet -- cu1
+gemini -- cu1
+gemini -- cu3
+telegram -- cu1
+telegram -- cu3
+cliente -- cu1
+cliente -- cu3
+proveedores -- cu3
+proveedores -- cu4
+usuario -- cu1
+usuario -- cu3
+usuario -- cu4
+usuario -- cu2
+mercadopago -- cu2
+
+' ── Asociaciones agregadas ──
+programador -- cu3
+programador -- cu4
+@enduml

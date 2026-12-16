@@ -1,0 +1,206 @@
+@startuml ER-CU001-Idempotencia-Auditoria
+' ═══════════════════════════════════════════════════════════════════════
+' ZARIX · Anexo E · ER CU-001: registro de movimiento, idempotencia y auditoría
+' Código de referencia: github.com/jeffreydtz/zarix, commit c9a8906.
+'
+' Tablas y origen en migraciones / schema.sql
+'   users, accounts, transactions
+'     supabase/schema.sql (baseline) +
+'     20261009034950_explicit_grants_and_tenant_integrity.sql (UK accounts id,user_id)
+'     20261024180000_ai_integrations_foundation.sql (transactions.source)
+'     20261110150000_statement_email_ingest.sql (source + email|statement)
+'     20261111120000_transaction_integrity_fks.sql (UK transactions user_id,id;
+'       account_id NOT NULL cuando no hay nulos)
+'   transaction_requests          20261009034852_durable_financial_requests_outbox.sql
+'     PK (user_id, request_id). Recibo de create_transaction_once: sin TTL.
+'   transaction_deletion_audit    20261015072636_audit_transaction_deletions.sql
+'     Sin FK: borrar el movimiento o el perfil no borra la identidad auditada.
+'     Trigger AFTER DELETE en transactions (schema transaction_audit_private).
+'   pending_inbox_items           20261024180000_ai_integrations_foundation.sql
+'     + 20261024210000 (possible_duplicate_of)
+'     + 20261024220000 (request_canonical)
+'     UK parcial (user_id, idempotency_key) WHERE idempotency_key IS NOT NULL
+'     UK (user_id, ingest_key)
+'   integration_audit_log         20261024180000_ai_integrations_foundation.sql
+'     + source email|statement en 20261110150000
+'
+' RPC de alta idempotente: public.create_transaction_once
+'   (lib/transaction-idempotency.ts arma request_id + SHA-256 request_hash).
+'
+' Pruebas: transaction-idempotency, transaction-delete-actor,
+' pending-confirm-atomic, park-full-payload.
+' ═══════════════════════════════════════════════════════════════════════
+
+skinparam shadowing false
+skinparam defaultFontName Arial
+skinparam defaultFontSize 11
+skinparam linetype ortho
+skinparam backgroundColor white
+skinparam dpi 180
+skinparam TitleFontSize 16
+skinparam TitleFontStyle plain
+skinparam ArrowColor #334155
+skinparam ArrowFontColor #475569
+skinparam ArrowThickness 1.2
+skinparam entity {
+  BackgroundColor #DCFCE7
+  BorderColor #16A34A
+  FontColor #064E3B
+}
+skinparam note {
+  BackgroundColor #FEFCE8
+  BorderColor #EAB308
+  FontColor #713F12
+}
+
+hide circle
+hide methods
+
+title ER CU-001 — Idempotencia y auditoría al registrar un movimiento
+
+entity "users" as users {
+  * id : uuid <<PK, FK auth.users>>
+  --
+  contexto
+}
+
+entity "accounts" as accounts {
+  * id : uuid <<PK>>
+  --
+  * user_id : uuid <<FK>>
+  name : text
+  type : account_type
+  currency : text
+  balance : numeric(20,8)
+  is_debt : boolean
+  include_in_total : boolean
+  include_in_liquid : boolean
+  is_multicurrency : boolean
+  secondary_currency : text NULL
+  credit_limit : numeric NULL
+  is_active : boolean
+  --
+  UK (id, user_id)
+}
+
+entity "transactions" as transactions {
+  * id : uuid <<PK>>
+  --
+  * user_id : uuid <<FK>>
+  * account_id : uuid <<FK NOT NULL>>
+  destination_account_id : uuid <<FK NULL>>
+  category_id : uuid <<FK NULL>>
+  type : transaction_type
+  amount : numeric(20,8)
+  currency : text
+  amount_in_account_currency : numeric(20,8)
+  destination_amount_in_account_currency : numeric NULL
+  exchange_rate : numeric NULL
+  description : text
+  notes : text
+  tags : text[]
+  transaction_date : timestamptz
+  is_recurring : boolean
+  recurring_rule_id : uuid <<FK NULL>>
+  installment_group_id : uuid NULL
+  installment_number : integer NULL
+  installment_total : integer NULL
+  * source : text NOT NULL
+  created_at : timestamptz
+  updated_at : timestamptz
+  --
+  UK (user_id, id)
+  CHECK source IN (web, telegram, wallet, api, mcp, email, statement)
+}
+
+entity "transaction_requests" as treq {
+  * user_id : uuid <<PK, FK>>
+  * request_id : text <<PK>>
+  --
+  * request_hash : text
+  * response : jsonb
+  * created_at : timestamptz
+  --
+  CHECK length(request_id) BETWEEN 8 AND 200
+}
+
+entity "transaction_deletion_audit" as tdel {
+  * id : uuid <<PK>>
+  --
+  * transaction_id : uuid
+  * user_id : uuid
+  actor_id : uuid NULL
+  * actor_role : text
+  * deleted_at : timestamptz
+  * previous_row : jsonb
+  --
+  sin FK (identidad conservada al borrar el movimiento)
+}
+
+entity "pending_inbox_items" as inbox {
+  * id : uuid <<PK>>
+  --
+  * user_id : uuid <<FK>>
+  amount : numeric NULL
+  * currency : text
+  merchant : text NULL
+  account_id : uuid <<FK NULL>>
+  category_id : uuid <<FK NULL>>
+  occurred_at : timestamptz NULL
+  * status : text
+  idempotency_key : text NULL
+  * ingest_key : text
+  * direction : text
+  * source : text
+  * fingerprint : text
+  confirmed_transaction_id : uuid <<FK NULL>>
+  possible_duplicate_of : uuid <<FK NULL>>
+  * request_canonical : text
+  created_at : timestamptz
+  updated_at : timestamptz
+  --
+  UK (user_id, ingest_key)
+  UK parcial (user_id, idempotency_key) WHERE NOT NULL
+}
+
+entity "integration_audit_log" as iaudit {
+  * id : uuid <<PK>>
+  --
+  * user_id : uuid <<FK>>
+  * action : text
+  * source : text
+  ip_hash : text NULL
+  user_agent : text NULL
+  * metadata : jsonb
+  outcome : text NULL
+  * created_at : timestamptz
+  --
+  CHECK source IN (web, telegram, wallet, api, mcp, email, statement)
+  CHECK outcome NULL or ok, error, thrown, denied
+}
+
+users ||--o{ accounts : posee
+users ||--o{ transactions : registra
+users ||--o{ treq : recibo idempotente
+users ||--o{ inbox : estaciona
+users ||--o{ iaudit : registra acción
+accounts ||--o{ transactions : origen
+accounts |o--o{ transactions : destino
+accounts |o--o{ inbox : cuenta sugerida
+inbox |o--o{ transactions : confirmado como
+inbox |o--o{ inbox : possible_duplicate_of
+transactions ..> tdel : AFTER DELETE\n(sin FK)
+treq ..> transactions : response JSONB\n(create_transaction_once)
+
+note right of treq
+  Recibo durable: borrar una fila
+  permitiría un replay que vuelva
+  a debitar. Solo service_role INSERT.
+end note
+
+note bottom of tdel
+  Trigger transaction_audit_private.record_transaction_deletion.
+  actor_id = auth.uid(); el dueño no se sustituye si el actor es service_role.
+end note
+
+@enduml

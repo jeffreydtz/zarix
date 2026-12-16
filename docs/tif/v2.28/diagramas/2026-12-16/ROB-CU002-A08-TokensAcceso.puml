@@ -1,0 +1,105 @@
+@startuml ROB-CU002-A08-TokensAcceso
+' ═══════════════════════════════════════════════════════════════════════
+' ZARIX · ROB-CU002: A08: tokens de acceso (figura nueva)
+' Tesis v2.45: ficha de CU-002 A08 (10.5.3), RF17, P14 (10.5.1) y 10.5.7.
+' Código de referencia: github.com/jeffreydtz/zarix, commit c9a8906.
+'
+' De dónde sale cada elemento
+'   Actor       Usuario (Fig. 8).
+'   Frontera    P14 Integraciones y tokens (matriz de prototipos, 10.5.1).
+'   Controles   ValidarAcceso y EmitirPAT (tabla de 10.5.7).
+'               ConsultarPAT y RevocarPAT son NUEVOS: salen de los otros dos
+'               verbos de RF17 ("emitir, consultar y revocar"). Si preferís
+'               no tocar la tabla, se pliegan en EmitirPAT con el verbo en
+'               la flecha, como hace la Fig. 23.
+'   Entidades   TokenAcceso (tabla de 10.5.7 y Fig. 19; falta en el dominio,
+'               Fig. 9 a 13) y Usuario (Fig. 9).
+'
+' Controles y código (para el Anexo G.4)
+'   Frontera P14   app/(authenticated)/settings/integraciones/page.tsx,
+'                  components/settings/IntegrationsPanel.tsx y rutas
+'                  app/api/user/tokens
+'   ValidarAcceso  requireUser (lib/api-handler.ts)
+'   ConsultarPAT   listPersonalAccessTokens
+'   EmitirPAT      createPersonalAccessToken
+'   RevocarPAT     revokePersonalAccessToken
+'                  (los tres en lib/services/personal-access-tokens.ts)
+' ═══════════════════════════════════════════════════════════════════════
+
+' ── Estilo de las Figuras 23 a 29 ──
+skinparam backgroundColor white
+skinparam shadowing false
+skinparam dpi 180
+skinparam defaultFontName Arial
+skinparam defaultFontSize 20
+skinparam defaultTextAlignment center
+skinparam linetype polyline
+skinparam nodesep 55
+skinparam ranksep 50
+skinparam TitleFontSize 22
+skinparam TitleFontStyle plain
+skinparam ArrowColor #475569
+skinparam ArrowFontSize 18
+skinparam ArrowThickness 1.2
+skinparam rectangle {
+  BorderColor black
+  BorderThickness 1.2
+  FontColor black
+  StereotypeFontColor black
+  StereotypeFontSize 20
+  StereotypeFontStyle plain
+  BackgroundColor<<boundary>> #e0f2fe
+  RoundCorner<<boundary>> 30
+  BackgroundColor<<entity>> #dcfce7
+  RoundCorner<<entity>> 0
+}
+skinparam hexagon {
+  BackgroundColor #fef3c7
+  BorderColor black
+  BorderThickness 1.2
+  FontColor black
+  StereotypeFontColor black
+  StereotypeFontSize 20
+  StereotypeFontStyle plain
+}
+skinparam note {
+  BackgroundColor white
+  BorderColor #94a3b8
+  FontSize 16
+  TextAlignment left
+}
+
+title ROB-CU002: A08: tokens de acceso
+
+label "<color:#243b53>Usuario" as u
+rectangle "P14 Integraciones y tokens" <<boundary>> as b14
+hexagon "ValidarAcceso" <<control>> as va
+hexagon "ConsultarPAT" <<control>> as cp
+hexagon "EmitirPAT" <<control>> as ep
+hexagon "RevocarPAT" <<control>> as rp
+rectangle "Usuario" <<entity>> as eu
+rectangle "TokenAcceso" <<entity>> as et
+
+' ── Texto del escenario (ficha de 10.5.3; la numeración es de esta figura) ──
+note as TXT
+<b>CU-002 · A08 Tokens de acceso</b>
+<b>A08.1</b> El usuario completa nombre y permisos
+y confirma.
+<b>A08.2</b> El sistema guarda el hash y muestra
+el secreto una vez.
+<b>A08.3</b> Termina con metadatos o rechazo.
+<b>A08.4</b> Revocar impide nuevas llamadas.
+<b>A08.5</b> Un PAT ajeno no opera sobre datos
+de otro usuario.
+end note
+
+u --> b14 : A08 consultar ·\nemitir · revocar
+b14 <--> va : sesión\n↔\nusuario o rechazo
+va --> eu : identidad
+b14 <--> cp : abrir Integraciones\n↔\nA08.3 metadatos\nsin el secreto
+cp --> et : sólo los\npropios
+b14 <--> ep : A08.1 nombre\ny permisos\n↔\nA08.2 secreto una\nvez / rechazo
+ep --> et : A08.2 hash, prefijo,\npermisos y vencimiento
+b14 <--> rp : A08.4 token elegido\n↔\nrevocado / no\nencontrado (A08.5)
+rp --> et : revocación,\nsólo del propio
+@enduml

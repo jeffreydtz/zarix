@@ -1,0 +1,88 @@
+@startuml Fig23-ROB-CU001-Registro
+' ═══════════════════════════════════════════════════════════════════════
+' ZARIX · Figura 23 · ROB-CU001: Básico, A01/A08/A10/A11 (corregida)
+' Tesis v2.45, sección 10.5.7. Reemplaza a ROB-CU001-Registro.dot.
+'
+' Cambios respecto de la figura impresa:
+'   + «control» ConvertirMoneda, que GestionarMovimiento usa cuando la
+'     moneda del movimiento no es la de la cuenta. Es el control que el
+'     Anexo G.4 ya asigna a CotizacionesService.getExchangeRate, y que
+'     la Fig. 30 llama con getExchangeRate(from, to).
+'   + «entity» Cotización, de la que ConvertirMoneda lee la tasa. Sin
+'     ella el control quedaría sin salida, como en la Fig. 25.
+'   Cubre "verifica … conversión" del paso 4 y "conversión inválida"
+'   de E02 (ficha de CU-001).
+'
+' Todo lo demás es lo impreso: nodos, flechas y rótulos.
+'
+' Para que el documento quede consistente:
+'   · 10.5.7, tabla de familias, fila ROB-CU001: sumar ConvertirMoneda
+'     a los controles y Cotización a las entidades.
+'   · Anexo G.4, fila ConvertirMoneda: figuras "23 y 25; 30".
+' ═══════════════════════════════════════════════════════════════════════
+
+' ── Estilo de las Figuras 23 a 29 ──
+skinparam backgroundColor white
+skinparam shadowing false
+skinparam dpi 180
+skinparam defaultFontName Arial
+skinparam defaultFontSize 20
+skinparam defaultTextAlignment center
+skinparam linetype polyline
+skinparam nodesep 55
+skinparam ranksep 50
+skinparam TitleFontSize 22
+skinparam TitleFontStyle plain
+skinparam ArrowColor #475569
+skinparam ArrowFontSize 18
+skinparam ArrowThickness 1.2
+skinparam rectangle {
+  BorderColor black
+  BorderThickness 1.2
+  FontColor black
+  StereotypeFontColor black
+  StereotypeFontSize 20
+  StereotypeFontStyle plain
+  BackgroundColor<<boundary>> #e0f2fe
+  RoundCorner<<boundary>> 30
+  BackgroundColor<<entity>> #dcfce7
+  RoundCorner<<entity>> 0
+}
+skinparam hexagon {
+  BackgroundColor #fef3c7
+  BorderColor black
+  BorderThickness 1.2
+  FontColor black
+  StereotypeFontColor black
+  StereotypeFontSize 20
+  StereotypeFontStyle plain
+}
+
+title ROB-CU001: Básico, A01/A08/A10/A11
+
+label "<color:#243b53>Usuario" as u
+rectangle "P01 Formulario" <<boundary>> as b1
+rectangle "P12 Cuotas / Cola local" <<boundary>> as b12
+hexagon "ValidarAcceso" <<control>> as v
+hexagon "GestionarMovimiento" <<control>> as m
+hexagon "ConvertirMoneda" <<control>> as cv
+rectangle "Cuenta / SaldoMoneda" <<entity>> as ec
+rectangle "Movimiento" <<entity>> as em
+rectangle "Categoría" <<entity>> as cat
+rectangle "Cotización" <<entity>> as cot
+
+' ── Lo impreso ──
+u --> b1 : básico / A01 /\nA08
+u --> b12 : A10 cuotas / A11\ncola\npendiente
+b1 --> v : identidad
+b12 --> v : identidad\nvigente
+b12 <--> m : confirmar /\nsincronizar\n↔\nresultado o\nerror
+b1 <--> m : confirmar /\ncorregir /\nanular\n↔\nresultado /\nerror
+m --> ec : propia /\nsaldo
+m --> em : SQL\natómico
+m --> cat : propia o de\nsistema
+
+' ── Lo agregado ──
+m <--> cv : moneda distinta\nde la cuenta\n↔\ntasa o rechazo\n(E02)
+cv --> cot : tasa\nejecutable
+@enduml

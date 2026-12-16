@@ -1,0 +1,122 @@
+@startuml ROB-CU001-A12-BandejaWallet
+' ═══════════════════════════════════════════════════════════════════════
+' ZARIX · ROB-CU001: A12: bandeja Wallet (figura nueva)
+' Tesis v2.45: ficha de CU-001 A12 (10.5.3), RF18, P13 (10.5.1) y 10.5.7.
+' Código de referencia: github.com/jeffreydtz/zarix, commit c9a8906.
+'
+' De dónde sale cada elemento
+'   Actores     Canal Wallet y Usuario (Fig. 8).
+'   Fronteras   P13 Bandeja de pendientes (Fig. 27 y Anexo G.4).
+'               Ingest Wallet es POST /api/ingest/wallet (10.5.6); en
+'               robustez es nueva: sumarla a la tabla de 10.5.7 y a G.4.
+'   Controles   ValidarAcceso, GestionarBandeja y GestionarMovimiento
+'               (tabla de 10.5.7).
+'   Entidades   ÍtemPendiente, Movimiento, Cuenta, Categoría y Usuario
+'               (Fig. 9); TokenAcceso (tabla de 10.5.7 y Fig. 19; todavía
+'               falta en el dominio, Fig. 9 a 13).
+'
+' Controles y código (para el Anexo G.4)
+'   ValidarAcceso        requireUser (sesión de P13) y
+'                        authenticatePersonalAccessToken(req, 'ingest')
+'   GestionarBandeja     ingestWalletItem, listPendingItems,
+'                        confirmPendingItem y discardPendingItem
+'                        (lib/services/pending-inbox.ts)
+'   GestionarMovimiento  TransactionsService.create, al que la bandeja
+'                        llega por executeRegistryTool('create_transaction')
+'
+' A12.6 (lote mixto) no tiene flecha propia: P13 confirma de a un ítem
+' (app/(authenticated)/pendientes/page.tsx). La confirmación por lote entra
+' por create_transactions y está en ROB-CU001-A13.
+' ═══════════════════════════════════════════════════════════════════════
+
+' ── Estilo de las Figuras 23 a 29 ──
+skinparam backgroundColor white
+skinparam shadowing false
+skinparam dpi 180
+skinparam defaultFontName Arial
+skinparam defaultFontSize 20
+skinparam defaultTextAlignment center
+skinparam linetype polyline
+skinparam nodesep 55
+skinparam ranksep 50
+skinparam TitleFontSize 22
+skinparam TitleFontStyle plain
+skinparam ArrowColor #475569
+skinparam ArrowFontSize 18
+skinparam ArrowThickness 1.2
+skinparam rectangle {
+  BorderColor black
+  BorderThickness 1.2
+  FontColor black
+  StereotypeFontColor black
+  StereotypeFontSize 20
+  StereotypeFontStyle plain
+  BackgroundColor<<boundary>> #e0f2fe
+  RoundCorner<<boundary>> 30
+  BackgroundColor<<entity>> #dcfce7
+  RoundCorner<<entity>> 0
+}
+skinparam hexagon {
+  BackgroundColor #fef3c7
+  BorderColor black
+  BorderThickness 1.2
+  FontColor black
+  StereotypeFontColor black
+  StereotypeFontSize 20
+  StereotypeFontStyle plain
+}
+skinparam note {
+  BackgroundColor white
+  BorderColor #94a3b8
+  FontSize 16
+  TextAlignment left
+}
+
+title ROB-CU001: A12: bandeja Wallet
+
+label "<color:#243b53>Canal Wallet" as cw
+label "<color:#243b53>Usuario" as u
+rectangle "Ingest Wallet" <<boundary>> as bw
+rectangle "P13 Bandeja de pendientes" <<boundary>> as b13
+hexagon "ValidarAcceso" <<control>> as va
+hexagon "GestionarBandeja" <<control>> as gb
+hexagon "GestionarMovimiento" <<control>> as gm
+rectangle "TokenAcceso" <<entity>> as et
+rectangle "Usuario" <<entity>> as eu
+rectangle "ÍtemPendiente" <<entity>> as eip
+rectangle "Categoría" <<entity>> as ecat
+rectangle "Cuenta" <<entity>> as ec
+rectangle "Movimiento" <<entity>> as em
+
+' ── Texto del escenario (ficha de 10.5.3; la numeración es de esta figura) ──
+note as TXT
+<b>CU-001 · A12 Bandeja Wallet</b>
+<b>A12.1</b> El canal ingest, autenticado con PAT ingest,
+parsea el aviso.
+<b>A12.2</b> Reserva el ítem.
+<b>A12.3</b> Auto-confirma sólo si la frase de gasto está
+en la lista permitida, el marcador no lleva dos puntos
+y coinciden el monto, la cuenta, la categoría por
+historial y la identidad estable.
+<b>A12.4</b> Si no, el usuario revisa en P13 y confirma;
+el RPC de claim impide dos escrituras.
+<b>A12.5</b> Cancelar o descartar termina sin movimiento.
+<b>A12.6</b> Un lote mixto inválido no escribe el ledger
+(entra por create_transactions: ROB-CU001-A13).
+end note
+
+cw --> bw : A12.1 aviso de gasto\ncon PAT ingest
+u --> b13 : A12.4 revisar, editar y\nconfirmar · A12.5 descartar
+bw <--> va : PAT ingest\n↔\ntitular o rechazo
+b13 <--> va : sesión\n↔\nusuario o rechazo
+va --> et : hash, permiso\ny vigencia
+va --> eu : identidad
+bw <--> gb : A12.1 a A12.3 aviso\n↔\nítem reservado /\nautoconfirmado / rechazo
+b13 <--> gb : A12.4 confirmar /\nA12.5 descartar\n↔\nconfirmado con ID /\nen curso / descartado
+gb --> eip : A12.2 reservar ·\nA12.4 claim · estado
+gb --> ecat : A12.3 categoría\npor historial
+gb --> ec : A12.3 cuenta\nde la tarjeta
+gb <--> gm : A12.3 / A12.4\npasos 4 a 6\n↔\nmovimiento o error
+gm --> em : movimiento y\nefecto en saldo
+gm --> ec : propia\ny activa
+@enduml

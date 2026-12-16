@@ -1,0 +1,109 @@
+@startuml ROB-CU001-A13-McpRest
+' ═══════════════════════════════════════════════════════════════════════
+' ZARIX · ROB-CU001: A13: escritura por MCP o REST v1 (figura nueva)
+' Tesis v2.45: ficha de CU-001 A13 (10.5.3), RF19, 10.5.6, 10.5.7 y 10.5.9.
+' Código de referencia: github.com/jeffreydtz/zarix, commit c9a8906.
+'
+' De dónde sale cada elemento
+'   Actor       Cliente MCP o REST (Fig. 8).
+'   Frontera    MCP / REST v1 reúne /api/mcp y /api/v1/tools (10.5.6): un
+'               solo catálogo y un solo contrato. En robustez es nueva.
+'   Controles   ValidarAcceso, GestionarBandeja y GestionarMovimiento
+'               (tabla de 10.5.7). EjecutarHerramienta es el control que la
+'               tabla de 10.5.9 llama «Registro», escrito con verbo.
+'   Entidades   ÍtemPendiente, Movimiento y Cuenta (Fig. 9); TokenAcceso
+'               (tabla de 10.5.7 y Fig. 19; falta en Fig. 9 a 13).
+'
+' Controles y código (para el Anexo G.4)
+'   Frontera             app/api/v1/tools/[name]/route.ts y app/api/mcp/route.ts
+'                        (mcpHandler, lib/mcp/server.ts); incluye la revisión de
+'                        permisos de invokeRegistryForPat
+'   ValidarAcceso        authenticatePersonalAccessToken(req, 'write')
+'   EjecutarHerramienta  executeRegistryTool (lib/ai/registry/execute.ts)
+'   GestionarBandeja     parkRegistryWrite, confirmPendingItem y
+'                        confirmPendingItems (lib/services/pending-inbox.ts)
+'   GestionarMovimiento  TransactionsService.create
+'
+' A13.2 (una lectura no escribe) se dibuja en ROB-CU003-A06.
+' ═══════════════════════════════════════════════════════════════════════
+
+' ── Estilo de las Figuras 23 a 29 ──
+skinparam backgroundColor white
+skinparam shadowing false
+skinparam dpi 180
+skinparam defaultFontName Arial
+skinparam defaultFontSize 20
+skinparam defaultTextAlignment center
+skinparam linetype polyline
+skinparam nodesep 55
+skinparam ranksep 50
+skinparam TitleFontSize 22
+skinparam TitleFontStyle plain
+skinparam ArrowColor #475569
+skinparam ArrowFontSize 18
+skinparam ArrowThickness 1.2
+skinparam rectangle {
+  BorderColor black
+  BorderThickness 1.2
+  FontColor black
+  StereotypeFontColor black
+  StereotypeFontSize 20
+  StereotypeFontStyle plain
+  BackgroundColor<<boundary>> #e0f2fe
+  RoundCorner<<boundary>> 30
+  BackgroundColor<<entity>> #dcfce7
+  RoundCorner<<entity>> 0
+}
+skinparam hexagon {
+  BackgroundColor #fef3c7
+  BorderColor black
+  BorderThickness 1.2
+  FontColor black
+  StereotypeFontColor black
+  StereotypeFontSize 20
+  StereotypeFontStyle plain
+}
+skinparam note {
+  BackgroundColor white
+  BorderColor #94a3b8
+  FontSize 16
+  TextAlignment left
+}
+
+title ROB-CU001: A13: escritura por MCP o REST v1
+
+label "<color:#243b53>Cliente MCP o REST" as cl
+rectangle "MCP / REST v1" <<boundary>> as br
+hexagon "ValidarAcceso" <<control>> as va
+hexagon "EjecutarHerramienta" <<control>> as eh
+hexagon "GestionarBandeja" <<control>> as gb
+hexagon "GestionarMovimiento" <<control>> as gm
+rectangle "TokenAcceso" <<entity>> as et
+rectangle "ÍtemPendiente" <<entity>> as eip
+rectangle "Cuenta" <<entity>> as ec
+rectangle "Movimiento" <<entity>> as em
+
+' ── Texto del escenario (ficha de 10.5.3; la numeración es de esta figura) ──
+note as TXT
+<b>CU-001 · A13 MCP o REST v1</b>
+<b>A13.1</b> El cliente autentica un PAT.
+<b>A13.2</b> Una lectura no escribe (ROB-CU003-A06).
+<b>A13.3</b> create_transaction sin confirm=true deja
+pendingId y termina sin INSERT.
+<b>A13.4</b> Con confirm=true y write:confirm retoma
+los pasos 4 a 6 del curso básico.
+<b>A13.5</b> Un monto con más de dos decimales,
+exponente o hex se rechaza con 400.
+<b>A13.6</b> Un token read no ejecuta escrituras.
+end note
+
+cl <--> br : A13 create_transaction(s)\ncon PAT\n↔\nrespuesta / 400 por\nmonto (A13.5)
+br <--> va : A13.1 PAT y permiso\n↔\ntitular o rechazo\n(A13.6)
+va --> et : hash, permisos\ny vigencia
+br <--> eh : herramienta y\nargumentos\n↔\npendingId / confirmado /\nsin write:confirm
+eh <--> gb : A13.3 estacionar ·\nA13.4 confirmar\n(uno o lote)\n↔\nítem o motivo
+gb --> eip : reservar con datos\ncongelados · claim
+gb <--> gm : A13.4 pasos 4 a 6\n↔\nmovimiento o error
+gm --> ec : propia\ny activa
+gm --> em : movimiento y\nefecto en saldo
+@enduml

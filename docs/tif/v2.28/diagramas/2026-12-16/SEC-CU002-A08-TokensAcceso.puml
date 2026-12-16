@@ -1,0 +1,196 @@
+@startuml SEC-CU002-A08-TokensAcceso
+' ═══════════════════════════════════════════════════════════════════════
+' ZARIX · SEC-CU002-A08: tokens de acceso (figura nueva)
+' Tesis v2.45: ficha de CU-002 A08 (10.5.3), RF17 y 10.5.8.
+' Robustez de origen: ROB-CU002-A08-TokensAcceso.
+' Código de referencia: github.com/jeffreydtz/zarix, commit c9a8906.
+'
+' Participantes y robustez
+'   P14 / /api/user/tokens (B)    frontera P14 Integraciones y tokens
+'   personal-access-tokens (C)    controles ConsultarPAT, EmitirPAT y
+'                                 RevocarPAT: son tres funciones del mismo
+'                                 módulo (Fig. 39), una por mensaje
+'   TokenAcceso (E)               entidad; tabla personal_access_tokens
+'   ValidarAcceso es requireUser(), que la ruta llama antes de cada
+'   operación; ahí se lee Usuario.
+'
+' Dónde está cada mensaje
+'   components/settings/IntegrationsPanel.tsx   pantalla P14
+'   app/api/user/tokens/route.ts                GET (listar) y POST (emitir)
+'   app/api/user/tokens/[id]/route.ts           DELETE (revocar)
+'   lib/services/personal-access-tokens.ts      listPersonalAccessTokens,
+'                                               createPersonalAccessToken,
+'                                               revokePersonalAccessToken,
+'                                               authenticatePersonalAccessToken
+'   lib/auth/personal-access-token.ts           generatePersonalAccessToken
+'
+' Dato del código: un permiso desconocido cae en read y un vencimiento
+' inválido o pasado cae en un año; no se rechazan. El nombre se recorta
+' a 60 caracteres. Los únicos rechazos al emitir son los dos break.
+'
+' Pruebas que ya existen en el repositorio para este escenario
+'   __tests__/personal-access-tokens.test.ts   hash sin secreto en claro, vencimiento
+'                                              a un año, token revocado o sin permiso
+'   __tests__/pat-user-scope.test.ts           consultas del PAT filtradas por user_id
+' ═══════════════════════════════════════════════════════════════════════
+
+' ── Estilo de las Figuras 30 a 38 ──
+skinparam backgroundColor white
+skinparam shadowing false
+skinparam dpi 150
+skinparam defaultFontName Arial
+skinparam defaultFontSize 14
+skinparam defaultFontColor #28253d
+skinparam roundCorner 10
+skinparam style strictuml
+skinparam lifelineStrategy solid
+skinparam sequenceMessageAlign center
+skinparam TitleFontSize 16
+skinparam TitleFontStyle plain
+skinparam sequence {
+  ArrowColor #28253d
+  ArrowThickness 1.3
+  LifeLineBorderColor #28253d
+  ParticipantBorderThickness 2
+  ParticipantFontColor #28253d
+  ParticipantFontSize 14
+  ParticipantPadding 8
+  ActorBorderColor #e879f9
+  ActorBackgroundColor white
+  ActorFontColor #28253d
+  ActorBorderThickness 1.6
+  GroupBorderColor #28253d
+  GroupBorderThickness 1
+  GroupBackgroundColor white
+  GroupBodyBackgroundColor transparent
+  GroupHeaderFontStyle plain
+  GroupFontStyle plain
+  ReferenceBorderColor #28253d
+  ReferenceBorderThickness 1
+  ReferenceBackgroundColor #f8fafc
+  ReferenceHeaderBackgroundColor white
+  ReferenceFontSize 13
+}
+skinparam participant {
+  BackgroundColor<<p1>> #ffffff
+  BorderColor<<p1>> #2dd4bf
+  BackgroundColor<<p2>> #fff7ed
+  BorderColor<<p2>> #fb923c
+  BackgroundColor<<p3>> #ecfeff
+  BorderColor<<p3>> #22d3ee
+  BackgroundColor<<p4>> #ffffff
+  BorderColor<<p4>> #4ade80
+  BackgroundColor<<p5>> #ffffff
+  BorderColor<<p5>> #a78bfa
+  BackgroundColor<<p6>> #fdf2f8
+  BorderColor<<p6>> #f472b6
+  BackgroundColor<<p7>> #eff6ff
+  BorderColor<<p7>> #60a5fa
+}
+skinparam note {
+  BackgroundColor #f8fafc
+  BorderColor #cbd5e1
+  FontColor #28253d
+  FontSize 13
+}
+<style>
+sequenceDiagram {
+  group {
+    LineStyle 2
+  }
+  lifeLine {
+    LineColor #28253d
+    LineThickness 1.6
+  }
+}
+</style>
+hide footbox
+hide stereotype
+
+title SEC-CU002-A08: tokens de acceso
+
+actor "Usuario" as U
+participant "P14 / /api/user/tokens (B)" as B <<p1>>
+participant "personal-access-tokens (C)" as PAT <<p2>>
+participant "TokenAcceso (E)" as TK <<p3>>
+
+note left of U
+  <b>Entrada</b> En Configuración /
+  Integraciones elige emitir
+  o revocar.
+end note
+U -> B : Abrir Configuración / Integraciones
+B -> B : requireUser()
+break Sin sesión válida
+  B --> U : 401; pide volver a entrar
+end
+B -> PAT : listPersonalAccessTokens(userId)
+PAT -> TK : SELECT personal_access_tokens del usuario\n(columnas públicas, sin token_hash)
+TK --> PAT : PublicPat[]
+PAT --> B : PublicPat[]
+B --> U : Nombre, prefijo, permisos, vencimiento,\núltimo uso y estado de cada token
+
+note left of U
+  <b>A08.1</b> Completa nombre
+  y permisos y confirma.
+end note
+U -> B : Nombre, permisos y vencimiento; confirmar
+B -> B : assertSameOrigin(req); requireUser()
+B -> PAT : createPersonalAccessToken({ userId, name,\nscopes, expiresAt, req })
+break E01: nombre de menos de 2 caracteres
+  PAT --> B : ApiError 400
+  B --> U : Motivo; vuelve al formulario sin token
+end
+PAT -> PAT : normalizeScopes, parsePatExpiry y\ngeneratePersonalAccessToken():\nzrxp_ + 64 hex, SHA-256 y prefijo
+PAT -> TK : COUNT de tokens activos del usuario
+TK --> PAT : cantidad
+break Ya hay 20 tokens activos (RF17)
+  PAT --> B : ApiError 400
+  B --> U : «Llegaste al máximo de 20 tokens activos.»
+end
+
+note left of U
+  <b>A08.2</b> El sistema guarda
+  el hash y muestra el
+  secreto una vez.
+end note
+PAT -> TK : INSERT personal_access_tokens (name, token_prefix,\ntoken_hash, hash_version, scopes, expires_at)
+TK --> PAT : PublicPat
+PAT --> B : { token, pat }
+
+note left of U
+  <b>A08.3</b> Termina con
+  metadatos o rechazo.
+end note
+B --> U : 201 secreto zrxp_… por única vez,\nmetadatos y aviso de guardarlo
+
+note left of U
+  <b>A08.4</b> Revocar impide
+  nuevas llamadas.
+end note
+U -> B : Revocar un token de la lista
+B -> B : assertSameOrigin(req); requireUser()
+B -> PAT : revokePersonalAccessToken({ userId, tokenId, req })
+PAT -> TK : UPDATE revoked_at WHERE id = tokenId\nAND user_id = userId AND revoked_at IS NULL
+alt Fila propia y vigente
+  TK --> PAT : id
+  PAT --> B : void
+  B --> U : 204; el token queda como revocado
+else A08.5 / E03: token de otro usuario, inexistente o ya revocado
+  note left of U
+    <b>A08.5</b> Un PAT ajeno
+    no opera sobre datos
+    de otro usuario.
+  end note
+  TK --> PAT : ninguna fila
+  PAT --> B : ApiError 404
+  B --> U : «Token no encontrado.», sin cambios
+end
+
+note over B, TK #fff5ad
+  <b>A08.4</b> Después de revocar, authenticatePersonalAccessToken responde 401 a ese token
+  (SEC-CU001-A12, SEC-CU001-A13 y SEC-CU003-A06).
+  <b>A08.5</b> Al usar un token, el titular sale del propio token y cada consulta va con su user_id.
+  Emitir y revocar quedan en integration_audit_log (token.create y token.revoke).
+end note
+@enduml

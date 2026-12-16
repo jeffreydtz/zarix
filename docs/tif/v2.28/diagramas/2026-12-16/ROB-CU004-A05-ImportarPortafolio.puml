@@ -1,0 +1,116 @@
+@startuml ROB-CU004-A05-ImportarPortafolio
+' ═══════════════════════════════════════════════════════════════════════
+' ZARIX · ROB-CU004: A05: importar IOL, ON y FCI (figura nueva)
+' Tesis v2.45: ficha de CU-004 A05 (10.5.3), RF05, RN09, 10.5.6 y 10.5.7.
+' Código de referencia: github.com/jeffreydtz/zarix, commit c9a8906.
+'
+' De dónde sale cada elemento
+'   Actores     Usuario y Proveedores de cotizaciones (Fig. 8; la ficha de
+'               CU-004 los llama "Proveedores de precios").
+'   Fronteras   P09 Portafolio (Fig. 26). Adaptador Precios es la "frontera
+'               precios" de la tabla de 10.5.7, con el nombre de la vista
+'               ROB-CU004-Referencias del anexo digital.
+'   Controles   ValidarAcceso, GestionarPortafolio (Fig. 26) y
+'               ConvertirMoneda (Fig. 25). No hay controles nuevos.
+'   Entidades   Cuenta, Activo, Posición (Fig. 26), Cotización (Fig. 11)
+'               y Usuario (Fig. 9).
+'
+' Controles y código (para el Anexo G.4)
+'   Frontera P09         components/investments/BrokerImportPanel.tsx y rutas
+'                        app/api/import/investments, app/api/investments y
+'                        app/api/investments/portfolio
+'   Adaptador Precios    fetchFciQuote (lib/market-data/cafci-client.ts)
+'   ValidarAcceso        supabase.auth.getUser() y requirePremium
+'                        (lib/plans/access.ts; sólo en la importación)
+'   GestionarPortafolio  parseIolPortfolioTable (lib/broker-import/iol-portfolio.ts),
+'                        InvestmentsService.create y getPortfolioSummary
+'   ConvertirMoneda      CotizacionesService.getDolarQuotes({ require: ['mep'] })
+'
+' La ficha no tiene prototipo propio para A05: la importación se dibuja
+' sobre P09, que es donde empieza el paso 1 del curso básico.
+' ═══════════════════════════════════════════════════════════════════════
+
+' ── Estilo de las Figuras 23 a 29 ──
+skinparam backgroundColor white
+skinparam shadowing false
+skinparam dpi 180
+skinparam defaultFontName Arial
+skinparam defaultFontSize 20
+skinparam defaultTextAlignment center
+skinparam linetype polyline
+skinparam nodesep 55
+skinparam ranksep 50
+skinparam TitleFontSize 22
+skinparam TitleFontStyle plain
+skinparam ArrowColor #475569
+skinparam ArrowFontSize 18
+skinparam ArrowThickness 1.2
+skinparam rectangle {
+  BorderColor black
+  BorderThickness 1.2
+  FontColor black
+  StereotypeFontColor black
+  StereotypeFontSize 20
+  StereotypeFontStyle plain
+  BackgroundColor<<boundary>> #e0f2fe
+  RoundCorner<<boundary>> 30
+  BackgroundColor<<entity>> #dcfce7
+  RoundCorner<<entity>> 0
+}
+skinparam hexagon {
+  BackgroundColor #fef3c7
+  BorderColor black
+  BorderThickness 1.2
+  FontColor black
+  StereotypeFontColor black
+  StereotypeFontSize 20
+  StereotypeFontStyle plain
+}
+skinparam note {
+  BackgroundColor white
+  BorderColor #94a3b8
+  FontSize 16
+  TextAlignment left
+}
+
+title ROB-CU004: A05: importar IOL, ON y FCI
+
+label "<color:#243b53>Usuario" as u
+label "<color:#243b53>Proveedores de\n<color:#243b53>cotizaciones" as x
+rectangle "P09 Portafolio" <<boundary>> as b9
+rectangle "Adaptador Precios" <<boundary>> as bx
+hexagon "ValidarAcceso" <<control>> as va
+hexagon "GestionarPortafolio" <<control>> as gp
+hexagon "ConvertirMoneda" <<control>> as cv
+rectangle "Usuario" <<entity>> as eu
+rectangle "Cuenta" <<entity>> as ec
+rectangle "Activo" <<entity>> as ea
+rectangle "Posición" <<entity>> as ep
+rectangle "Cotización" <<entity>> as ecz
+
+' ── Texto del escenario (ficha de 10.5.3; la numeración es de esta figura) ──
+note as TXT
+<b>CU-004 · A05 Importar IOL / ON / FCI</b>
+<b>A05.1</b> En el paso 1 el usuario elige importar
+el portafolio o registrar una ON o un FCI.
+<b>A05.2</b> Selecciona el archivo IOL o el tipo on/fci.
+<b>A05.3</b> El sistema valida la moneda de mercado y,
+en un FCI en pesos con libro en USD, el MEP ejecutable.
+<b>A05.4</b> Termina con las posiciones, o con la omisión
+explícita si la cuotaparte no es usable.
+<b>A05.5</b> No mueve efectivo ni altera el líquido
+del dashboard.
+end note
+
+u --> b9 : A05.1 importar portafolio\no registrar ON / FCI
+b9 <--> va : sesión y, para\nimportar, Premium\n↔\nusuario o rechazo
+va --> eu : identidad\ny plan
+b9 <--> gp : A05.2 archivo IOL\no tipo on / fci\n↔\nA05.4 posiciones,\nomitidas y conflictos
+gp --> ec : de inversión,\npropia y activa
+gp --> ea : A05.3 tipo y moneda\nde mercado
+gp --> ep : un lote por fila, con\nprecio fechado; sin\nmover efectivo (A05.5)
+gp <--> bx : cuotaparte\ndel FCI\n↔\nvalor con fecha /\nno usable (A05.4)
+bx <--> x : ficha del fondo\n↔\ncuotaparte / error
+gp <--> cv : A05.3 FCI en pesos\ncon libro en USD\n↔\nMEP u omisión
+cv --> ecz : MEP\nejecutable
+@enduml

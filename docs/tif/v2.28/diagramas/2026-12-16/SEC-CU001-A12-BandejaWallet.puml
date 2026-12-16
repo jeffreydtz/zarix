@@ -1,0 +1,222 @@
+@startuml SEC-CU001-A12-BandejaWallet
+' ═══════════════════════════════════════════════════════════════════════
+' ZARIX · SEC-CU001-A12: bandeja Wallet (figura nueva)
+' Tesis v2.45: ficha de CU-001 A12 (10.5.3), RF18 y 10.5.8.
+' Robustez de origen: ROB-CU001-A12-BandejaWallet.
+' Código de referencia: github.com/jeffreydtz/zarix, commit c9a8906.
+'
+' Participantes y robustez
+'   POST /api/ingest/wallet (B)    frontera Ingest Wallet
+'   P13 / /api/pending-inbox (B)   frontera P13 Bandeja de pendientes
+'   personal-access-tokens (C)     control ValidarAcceso (PAT)
+'   pending-inbox (C)              control GestionarBandeja
+'   TokenAcceso (E), ÍtemPendiente (E)   entidades; los mensajes nombran
+'                                  la tabla o el RPC real
+'   GestionarMovimiento no tiene línea de vida: es el fragmento ref hacia
+'   la Fig. 30 (pasos 4 a 6 del curso básico), que ya tiene Cuenta y
+'   Movimiento. Usuario se lee dentro de requireUser(); Categoría y Cuenta
+'   de A12.3, dentro de suggestCategoryFromMerchant y resolveCardAccount.
+'
+' Dónde está cada mensaje
+'   app/api/ingest/wallet/route.ts              authenticate…, ingestWalletItem
+'   lib/services/personal-access-tokens.ts      authenticatePersonalAccessToken
+'   lib/services/pending-inbox.ts               ingestWalletItem, listPendingItems,
+'                                               confirmPendingItem, discardPendingItem
+'   lib/integrations/wallet-parse.ts            parseWalletPayload (no está en Fig. 39)
+'   app/api/pending-inbox/route.ts y [id]/route.ts   requireUser, confirmar, descartar
+'
+' La columna izquierda es el texto de la ficha; la numeración A12.n es de
+' estas figuras y conviene copiarla a la tabla de escenarios.
+'
+' Pruebas que ya existen en el repositorio para este escenario
+'   __tests__/wallet-ingest-http-decimals.test.ts   A12.1 y A12.3: montos rechazados,
+'                                                   avisos que se estacionan y los
+'                                                   que se autoconfirman
+'   __tests__/pending-confirm-atomic.test.ts        A12.4: dos confirmaciones en paralelo
+'                                                   dejan un solo movimiento; A12.5
+'   __tests__/registry-confirm-union.test.ts        A12.6: lote con un ítem descartado
+' ═══════════════════════════════════════════════════════════════════════
+
+' ── Estilo de las Figuras 30 a 38 ──
+skinparam backgroundColor white
+skinparam shadowing false
+skinparam dpi 150
+skinparam defaultFontName Arial
+skinparam defaultFontSize 14
+skinparam defaultFontColor #28253d
+skinparam roundCorner 10
+skinparam style strictuml
+skinparam lifelineStrategy solid
+skinparam sequenceMessageAlign center
+skinparam TitleFontSize 16
+skinparam TitleFontStyle plain
+skinparam sequence {
+  ArrowColor #28253d
+  ArrowThickness 1.3
+  LifeLineBorderColor #28253d
+  ParticipantBorderThickness 2
+  ParticipantFontColor #28253d
+  ParticipantFontSize 14
+  ParticipantPadding 8
+  ActorBorderColor #e879f9
+  ActorBackgroundColor white
+  ActorFontColor #28253d
+  ActorBorderThickness 1.6
+  GroupBorderColor #28253d
+  GroupBorderThickness 1
+  GroupBackgroundColor white
+  GroupBodyBackgroundColor transparent
+  GroupHeaderFontStyle plain
+  GroupFontStyle plain
+  ReferenceBorderColor #28253d
+  ReferenceBorderThickness 1
+  ReferenceBackgroundColor #f8fafc
+  ReferenceHeaderBackgroundColor white
+  ReferenceFontSize 13
+}
+skinparam participant {
+  BackgroundColor<<p1>> #ffffff
+  BorderColor<<p1>> #2dd4bf
+  BackgroundColor<<p2>> #fff7ed
+  BorderColor<<p2>> #fb923c
+  BackgroundColor<<p3>> #ecfeff
+  BorderColor<<p3>> #22d3ee
+  BackgroundColor<<p4>> #ffffff
+  BorderColor<<p4>> #4ade80
+  BackgroundColor<<p5>> #ffffff
+  BorderColor<<p5>> #a78bfa
+  BackgroundColor<<p6>> #fdf2f8
+  BorderColor<<p6>> #f472b6
+  BackgroundColor<<p7>> #eff6ff
+  BorderColor<<p7>> #60a5fa
+}
+skinparam note {
+  BackgroundColor #f8fafc
+  BorderColor #cbd5e1
+  FontColor #28253d
+  FontSize 13
+}
+<style>
+sequenceDiagram {
+  group {
+    LineStyle 2
+  }
+  lifeLine {
+    LineColor #28253d
+    LineThickness 1.6
+  }
+}
+</style>
+hide footbox
+hide stereotype
+
+title SEC-CU001-A12: bandeja Wallet
+
+actor "Canal Wallet" as W
+actor "Usuario" as U
+participant "POST /api/ingest/wallet (B)" as IN <<p1>>
+participant "P13 / /api/pending-inbox (B)" as P13 <<p2>>
+participant "personal-access-tokens (C)" as PAT <<p3>>
+participant "TokenAcceso (E)" as TK <<p4>>
+participant "pending-inbox (C)" as PI <<p5>>
+participant "ÍtemPendiente (E)" as IT <<p6>>
+
+note left of W
+  <b>A12.1</b> El canal ingest,
+  autenticado con PAT ingest,
+  parsea el aviso.
+end note
+W -> IN : Aviso de gasto (JSON o texto)\nAuthorization: Bearer zrxp_…
+IN -> PAT : authenticatePersonalAccessToken(req, 'ingest')
+PAT -> TK : SELECT personal_access_tokens\npor token_hash (SHA-256)
+TK --> PAT : permisos, vencimiento\ny revocación
+break Token inexistente, revocado o vencido (401) · sin permiso ingest (403)
+  PAT --> IN : ApiError 401 / 403
+  IN --> W : 401 / 403 sin datos
+end
+PAT --> IN : { userId, tokenId, scopes }
+IN -> PI : ingestWalletItem({ userId, json, text,\nrawJson, idempotencyKey, req })
+PI -> PI : parseWalletPayload(…): monto, moneda,\ncomercio, tarjeta y frase de gasto
+break Moneda no admitida, más de dos decimales o fecha fuera de rango
+  PI --> IN : ApiError 400
+  IN --> W : 400 con el motivo
+end
+PI -> PI : resolveCardAccount(userId, cardName) y\nsuggestCategoryFromMerchant({ userId, merchant }):\ncuenta de la tarjeta y categoría por historial
+
+note left of W
+  <b>A12.2</b> Reserva el ítem.
+end note
+PI -> IT : rpc reserve_pending_inbox_item(p_user_id,\np_lock_key, p_ingest_key, p_row)
+IT --> PI : { item, duplicate }
+
+note left of W
+  <b>A12.3</b> Auto-confirma sólo si
+  la frase de gasto está en la
+  lista permitida, el marcador
+  no lleva dos puntos y coinciden
+  el monto, la cuenta, la categoría
+  por historial y la identidad
+  estable.
+end note
+opt Ítem nuevo, wallet_auto_confirm activo y las condiciones de A12.3
+  PI -> PI : confirmPendingItem({ userId, itemId, req })
+  ref over PI, IT : Igual que A12.4: claim y pasos 4 a 6
+end
+PI --> IN : { item, duplicate, autoConfirmed }
+IN --> W : 201 ítem pendiente o confirmado\n(200 si era un reintento)
+
+note left of W
+  <b>A12.4</b> Si no, el usuario
+  revisa en P13 y confirma;
+  el RPC de claim impide
+  dos escrituras.
+end note
+U -> P13 : Abrir la bandeja
+P13 -> P13 : requireUser()
+break E04: sesión expirada
+  P13 --> U : 401; pide volver a entrar
+end
+P13 -> PI : listPendingItems(userId, 'pending')
+PI -> IT : SELECT pending_inbox_items\ndel usuario
+IT --> PI : PendingInboxItem[]
+PI --> P13 : ítems pendientes
+P13 --> U : Monto, comercio, cuenta\ny categoría editables
+U -> P13 : Editar y confirmar un ítem
+P13 -> PI : confirmPendingItem({ userId, itemId, amount, currency,\nmerchant, accountId, categoryId, occurredAt, req })
+PI -> IT : rpc claim_pending_inbox_item(p_user_id, p_item_id)
+alt Ya confirmado, descartado o reclamado por otra confirmación
+  IT --> PI : ninguna fila reclamada
+  PI --> P13 : ítem ya confirmado / ApiError 400 · 409
+  P13 --> U : Estado real, sin segundo movimiento
+else Fila reclamada (status = confirming)
+  IT --> PI : PendingInboxItem
+  ref over PI, IT : Pasos 4 a 6 del curso básico (Figura 31):\nexecuteRegistryTool('create_transaction', …)\n→ TransactionsService.create
+  alt Movimiento registrado
+    PI -> IT : UPDATE status = confirmed,\nconfirmed_transaction_id
+    PI --> P13 : PendingInboxItem confirmado
+    P13 --> U : Confirmado con el ID del movimiento
+  else Rechazo o falla sin movimiento
+    PI -> IT : UPDATE status = pending\n(libera el claim)
+    PI --> P13 : ApiError con el motivo
+    P13 --> U : Motivo; el ítem sigue pendiente
+  end
+end
+
+note left of W
+  <b>A12.5</b> Cancelar o descartar
+  termina sin movimiento.
+end note
+U -> P13 : Descartar un ítem
+P13 -> PI : discardPendingItem({ userId, itemId, req })
+PI -> IT : rpc discard_pending_inbox_item(p_user_id, p_item_id)
+IT --> PI : fila descartada / error
+PI --> P13 : void / ApiError 404 · 409
+P13 --> U : Ítem fuera de la bandeja,\nsin movimiento
+
+note over P13, IT #fff5ad
+  <b>A12.6</b> Un lote mixto inválido no escribe el ledger: P13 confirma de a un ítem;
+  el lote entra por create_transactions y está en SEC-CU001-A13.
+  Si no se sabe si el ledger se escribió, el ítem queda en uncertain; al reintentar, confirmPendingItem
+  busca primero el movimiento de esa misma clave (loadPriorLedger) y no escribe otro.
+end note
+@enduml
